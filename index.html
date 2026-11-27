@@ -556,7 +556,7 @@ function syncPolys(){
   if(!KM.on)return;
   const map=KM.map,lvl=map.getLevel();
   if(!KM.prov.length){
-    for(const p of G.provs)for(const path of d2paths(p.d))KM.prov.push(poly(path,2,'#5B6B7E',.85));
+    for(const p of G.provs)for(const path of d2paths(p.d))KM.prov.push(poly(path,1,'#6B7A8C',.65));
     for(const pg of KM.prov)pg.setMap(map);
   }
   if(!KM.muni){
@@ -566,7 +566,7 @@ function syncPolys(){
   const show=lvl<=10;
   for(const it of KM.muni){
     const vis=show&&!(it.bb.e<sw.getLng()||it.bb.w>ne.getLng()||it.bb.n<sw.getLat()||it.bb.s>ne.getLat());
-    if(vis&&!it.pg){it.pg=d2paths(it.m.d).map(p=>poly(p,1,'#8E9BAA',.7))}
+    if(vis&&!it.pg){it.pg=d2paths(it.m.d).map(p=>poly(p,1,'#9AA6B3',.55))}
     if(vis!==it.on){it.on=vis;if(it.pg)for(const pg of it.pg)pg.setMap(vis?map:null)}
   }
 }
@@ -634,14 +634,14 @@ function kFocus(o){
 }
 function kFit(){
   const b=new kakao.maps.LatLngBounds(new kakao.maps.LatLng(33.0,124.6),new kakao.maps.LatLng(38.7,131.0));
-  KM.map.setBounds(b);
+  const fl=document.querySelector('.mapfloat'),top=fl?Math.min(fl.offsetHeight+20,200):20;
+  KM.map.setBounds(b,top,70,40,10);
 }
 async function initKMap(){
   try{await loadKakao()}catch(e){return}
   try{
     const map=new kakao.maps.Map($('kmap'),{center:new kakao.maps.LatLng(36.4,127.8),level:12});
     KM.map=map;KM.on=true;document.body.classList.add('kon');
-    map.setMaxLevel(13);
     kFit();
     kakao.maps.event.addListener(map,'idle',()=>{drawKMarkers();syncPolys()});
     kakao.maps.event.addListener(map,'click',()=>closePopup());
