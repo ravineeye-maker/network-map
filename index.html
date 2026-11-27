@@ -745,6 +745,20 @@ function showPopup(node,color){const p=$('popup');p.replaceChildren(node);p.styl
 function closePopup(){const p=$('popup');if(p.hidden)return;p.hidden=true;document.body.classList.remove('pop');S.sel=null;renderList();schedule()}
 function closeBtn(){return h('button',{class:'btn ghost',onclick:closeModal,'aria-label':'닫기'},'닫기')}
 
+function fmtPhone(v){
+  const t=String(v||'').trim();
+  if(!/^[\d\s-]+$/.test(t))return null;
+  const d=t.replace(/\D/g,'');
+  if(/^02\d{7,8}$/.test(d))return d.replace(/^(02)(\d{3,4})(\d{4})$/,'$1-$2-$3');
+  if(/^0\d{2}\d{7,8}$/.test(d))return d.replace(/^(0\d{2})(\d{3,4})(\d{4})$/,'$1-$2-$3');
+  if(/^050\d{8,9}$/.test(d)||/^0505\d{7,8}$/.test(d))return d.replace(/^(\d{4})(\d{3,4})(\d{4})$/,'$1-$2-$3');
+  if(/^1\d{7}$/.test(d))return d.replace(/^(\d{4})(\d{4})$/,'$1-$2');
+  return null;
+}
+function contactLine(v){
+  const f=fmtPhone(v);
+  return f?h('a',{href:'tel:'+f.replace(/-/g,'')},f):h('span',null,v);
+}
 function openDetail(id){
   const o=entries().find(x=>x.id===id);if(!o)return;
   S.sel=id;renderList();setTab('map');focusOn(o);
@@ -759,7 +773,7 @@ function openDetail(id){
     api.getContact(id).then(c=>{
       if(S.sel!==id)return;
       if(c){
-        const bits=[c.person?`${c.person}${c.title?' · '+c.title:''}`:null,c.contact||null].filter(Boolean);
+        const bits=[c.person?h('span',null,`${c.person}${c.title?' · '+c.title:''}`):null,c.contact?contactLine(c.contact):null].filter(Boolean);
         contactBox.replaceChildren(...(bits.length?bits.map(b=>h('div',null,b)):[dim('아직 등록된 연락처가 없어요')]));
       }else if(!S.session)contactBox.replaceChildren(lock('담당자 정보와 연락처는 가입하신 분께 보여드려요.'));
       else contactBox.replaceChildren(dim('아직 등록된 연락처가 없어요'));
