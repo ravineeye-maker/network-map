@@ -642,10 +642,12 @@ async function initKMap(){
   try{
     const map=new kakao.maps.Map($('kmap'),{center:new kakao.maps.LatLng(36.4,127.8),level:12});
     KM.map=map;KM.on=true;document.body.classList.add('kon');
-    kFit();
+    let fitted=false;
+    const settle=()=>{const b=$('kmap');if(b.clientWidth<=20||b.clientHeight<=20)return;map.relayout();if(!fitted){fitted=true;kFit()}drawKMarkers()};
     kakao.maps.event.addListener(map,'idle',()=>{drawKMarkers();syncPolys()});
     kakao.maps.event.addListener(map,'click',()=>closePopup());
-    new ResizeObserver(()=>{if($('kmap').clientWidth>20){map.relayout();drawKMarkers()}}).observe($('kmap'));
+    new ResizeObserver(settle).observe($('kmap'));
+    requestAnimationFrame(settle);setTimeout(settle,400);setTimeout(settle,1200);
     syncPolys();drawKMarkers();
   }catch(e){KM.on=false;document.body.classList.remove('kon')}
 }
