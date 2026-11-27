@@ -506,7 +506,7 @@ function renderCitySel(){
   c.value=S.f.city;
 }
 function renderStats(){
-  const all=entries().filter(o=>o.status==null||o.status==='approved'||S.admin||(S.session&&o.owner===S.session.id));
+  const all=entries().filter(passes).filter(o=>o.status==null||o.status==='approved'||S.admin||(S.session&&o.owner===S.session.id));
   const n=(f)=>all.filter(f).length;
   const st=(l,v)=>h('span',null,l,h('b',null,String(v)));
   $('stats').replaceChildren(st('등록 단체',all.length),st('지도 표시',n(o=>o.zone==='kr'&&o.lat!=null)),st('해외',n(o=>o.zone==='abroad')),st('위치 미확인',n(o=>o.zone==='unknown')));
