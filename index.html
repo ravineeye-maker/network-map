@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>단체 네트워크 지도 (시안)</title>
+<title>단체 네트워크 지도</title>
 <meta name="theme-color" content="#2F6DB5">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png" type="image/png">
@@ -144,9 +144,9 @@ body.admin .adminbar{display:block}
 </style>
 </head>
 <body>
-<div class="adminbar">관리자 보기 (시안용 전환입니다. 실제 운영 버전에서는 관리자 로그인으로 바뀝니다)</div>
+<div class="adminbar">관리자로 보는 중</div>
 <header>
-  <h1>단체 네트워크 지도 <small>시안</small></h1>
+  <h1>단체 네트워크 지도</h1>
   <button class="btn" id="btnReg">내 단체 등록</button>
   <button class="btn primary" id="btnAuth">가입 · 로그인</button>
 </header>
@@ -186,6 +186,7 @@ body.admin .adminbar{display:block}
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="modalRoot"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 "use strict";
 /* ---------- 기본 값 ---------- */
@@ -195,21 +196,58 @@ const SIDO=['서울','부산','대구','인천','광주','대전','울산','세�
 const SIDO_C={서울:[37.5665,126.978],부산:[35.1796,129.0756],대구:[35.8714,128.6014],인천:[37.4563,126.7052],광주:[35.1595,126.8526],대전:[36.3504,127.3845],울산:[35.5384,129.3114],세종:[36.48,127.289],경기:[37.4138,127.5183],강원:[37.8228,128.1555],충북:[36.6357,127.4912],충남:[36.5184,126.8],전북:[35.7175,127.153],전남:[34.8161,126.4629],경북:[36.576,128.5056],경남:[35.2383,128.6925],제주:[33.4996,126.5312]};
 const TAGS=['교회','선교','나눔·구호','인권·정의','창업·BAM','IT·소프트웨어','법률','카페·식음료','교육','제조·유통','청소년','의료·돌봄','기타'];
 
-/* ---------- 저장 (이 브라우저 안에만 저장되는 시안용) ---------- */
-const mem={};
-const store={
-  get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return k in mem?mem[k]:d}},
-  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){mem[k]=v}}
-};
+/* ---------- 서버 연결 (Supabase) ---------- */
+const SB_URL='https://saihgweplqjarapehxko.supabase.co';
+const SB_KEY='sb_publishable_mpxu7Qrrj-JKbOdOQPe6Eg_dfvupc_y';
+const KAKAO_KEY='007d463f9210a62b13bbfe794fd9baa8';
+function makeApi(){
+  if(!window.supabase)throw new Error('no supabase');
+  const sb=window.supabase.createClient(SB_URL,SB_KEY);
+  const ck=r=>{if(r.error)throw r.error;return r.data};
+  const rowToOrg=r=>({id:r.id,owner:r.owner,status:r.status,name:r.name,cat:r.cat,sido:r.sido,city:r.city,zone:r.zone,lat:r.lat,lng:r.lng,role:r.role||'',intro:r.intro||'',tags:r.tags||[],web:r.web||'',precision:r.prec,note:r.note||''});
+  const orgToRow=o=>({id:o.id,name:o.name,cat:o.cat,sido:o.sido,city:o.city,zone:o.zone,lat:o.lat,lng:o.lng,role:o.role,intro:o.intro,tags:o.tags,web:o.web,prec:o.precision,note:o.note||''});
+  const user=u=>u?{id:u.id,email:u.email||'',name:(u.user_metadata&&u.user_metadata.name)||(u.email||'').split('@')[0]}:null;
+  return {
+    onAuth(cb){sb.auth.onAuthStateChange((ev,sess)=>{if(ev==='TOKEN_REFRESHED'||ev==='USER_UPDATED'||ev==='PASSWORD_RECOVERY')return;setTimeout(()=>cb(user(sess&&sess.user)),0)})},
+    async signUp(email,pw,name){const d=ck(await sb.auth.signUp({email,password:pw,options:{data:{name}}}));if(!d.session)return {needConfirm:true};return {user:user(d.session.user)}},
+    async signIn(email,pw){const d=ck(await sb.auth.signInWithPassword({email,password:pw}));return {user:user(d.session.user)}},
+    async signOut(){await sb.auth.signOut()},
+    async isAdmin(){return ck(await sb.rpc('is_admin'))===true},
+    async loadOrgs(){return ck(await sb.from('orgs').select('*').limit(2000)).map(rowToOrg)},
+    async loadSettings(){const rows=ck(await sb.from('settings').select('*'));const a=rows.find(r=>r.key==='approval');return {approval:!!(a&&a.value===true)}},
+    async setApproval(v){ck(await sb.from('settings').upsert({key:'approval',value:v}))},
+    async saveOrg(o,c,a,isNew,uid){
+      const row=orgToRow(o);if(isNew)row.owner=uid;
+      ck(await sb.from('orgs').upsert(row));
+      ck(await sb.from('org_contacts').upsert({org_id:o.id,person:c.person,title:c.title,contact:c.contact,contact_vis:c.vis}));
+      ck(await sb.from('org_address').upsert({org_id:o.id,road_address:a.road,detail_address:a.detail,exact_lat:a.lat,exact_lng:a.lng}));
+    },
+    async deleteOrg(id){ck(await sb.from('orgs').delete().eq('id',id))},
+    async approveOrg(id){ck(await sb.from('orgs').update({status:'approved'}).eq('id',id))},
+    async getContact(id){return ck(await sb.from('org_contacts').select('*').eq('org_id',id).maybeSingle())},
+    async getAddress(id){return ck(await sb.from('org_address').select('*').eq('org_id',id).maybeSingle())},
+    async myClaims(uid){return ck(await sb.from('claims').select('org_id').eq('user_id',uid)).map(r=>r.org_id)},
+    async listClaims(){return ck(await sb.from('claims').select('*').order('created_at'))},
+    async addClaim(orgId,msg,u){ck(await sb.from('claims').insert({org_id:orgId,user_id:u.id,user_name:u.name,user_email:u.email,message:msg}))},
+    async resolveClaim(c,ok){if(ok)ck(await sb.from('orgs').update({owner:c.user_id}).eq('id',c.org_id));ck(await sb.from('claims').delete().eq('id',c.id))},
+    async getSub(uid){const d=ck(await sb.from('subscriptions').select('*').eq('user_id',uid).maybeSingle());return d?{news:d.news,regions:d.regions||[]}:{news:false,regions:[]}},
+    async saveSub(uid,v){ck(await sb.from('subscriptions').upsert({user_id:uid,news:v.news,regions:v.regions}))}
+  };
+}
+let api=null;try{api=window.__API||makeApi()}catch(e){api=null}
+function errMsg(e){
+  const m=((e&&e.message)||'').toLowerCase();
+  if(m.includes('invalid login'))return '이메일 또는 비밀번호가 맞지 않아요.';
+  if(m.includes('already')&&m.includes('registered'))return '이미 가입된 이메일이에요. 로그인해 주세요.';
+  if(m.includes('not confirmed'))return '이메일 인증이 필요해요. 받은 메일을 확인해 주세요.';
+  if(m.includes('rate limit'))return '잠시 후 다시 시도해 주세요.';
+  if(m.includes('password'))return '비밀번호는 8자 이상으로 입력해 주세요.';
+  return '처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
+}
 
 /* ---------- 상태 ---------- */
 const S={
-  base:[],geo:null,
-  recs:store.get('nm_recs',[]),
-  settings:store.get('nm_settings',{approval:false}),
-  users:store.get('nm_users',[]),
-  session:store.get('nm_session',null),
-  sub:store.get('nm_sub',{news:false,regions:[]}),
+  orgs:[],geo:null,settings:{approval:false},session:null,myClaims:new Set(),
   admin:false,sel:null,
   f:{q:'',cats:new Set(),sido:'',city:'',tag:''},munis:[]
 };
@@ -238,7 +276,6 @@ const $=id=>document.getElementById(id);
 function hash(s){let x=0;for(let i=0;i<s.length;i++)x=(x*31+s.charCodeAt(i))|0;return Math.abs(x)}
 let toastT;
 function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2800)}
-function save(){store.set('nm_recs',S.recs);store.set('nm_settings',S.settings);store.set('nm_users',S.users);store.set('nm_session',S.session);store.set('nm_sub',S.sub)}
 
 /* ---------- 주소 → 위치 (시안: 시·군·구 단위. 운영 버전에서는 주소 검색 API로 교체) ---------- */
 const SIDO_ALIAS={서울:['서울특별시','서울시','서울'],부산:['부산광역시','부산시','부산'],대구:['대구광역시','대구시','대구'],인천:['인천광역시','인천시','인천'],광주:['광주광역시','광주시','광주'],대전:['대전광역시','대전시','대전'],울산:['울산광역시','울산시','울산'],세종:['세종특별자치시','세종시','세종'],경기:['경기도','경기'],강원:['강원특별자치도','강원도','강원'],충북:['충청북도','충북'],충남:['충청남도','충남'],전북:['전북특별자치도','전라북도','전북'],전남:['전라남도','전남'],경북:['경상북도','경북'],경남:['경상남도','경남'],제주:['제주특별자치도','제주도','제주']};
@@ -290,13 +327,19 @@ function geocodeAddress(text){
 window.geocodeAddress=geocodeAddress;
 
 /* ---------- 데이터 합치기 ---------- */
-function entries(){
-  const map=new Map(S.base.map(o=>[o.id,{precision:'area',...o,contactVis:'members'}]));
-  for(const r of S.recs){
-    if(r.status==='approved')map.set(r.id,{...(map.get(r.id)||{}),...r});
-    else if(!map.has(r.id)&&(S.admin||(S.session&&r.owner===S.session.id)))map.set(r.id,{...r});
+function fixPos(o){
+  if(o.zone!=='kr')return o;
+  const l=locate(o.sido,o.city);
+  if(o.precision==='exact'&&o.lat!=null)return o;
+  if(l){
+    const hh=hash(o.id);
+    o.lat=l.lat+(o.owner?((hh%100)/100-0.5)*0.03:0);
+    o.lng=l.lng+(o.owner?(((hh>>7)%100)/100-0.5)*0.03:0);
   }
-  const arr=[...map.values()];
+  return o;
+}
+function entries(){
+  const arr=S.orgs.map(o=>({...o}));
   for(const o of arr){if(o.zone==='kr'){const l=locate(o.sido,o.city);o.muniNames=l?l.names:[]}else o.muniNames=[]}
   return arr.sort((a,b)=>a.name.localeCompare(b.name,'ko'));
 }
@@ -321,7 +364,6 @@ function place(o){
   if(o.zone==='unknown'||o.lat==null)return '위치 미확인';
   return [o.sido,o.city].filter(Boolean).join(' ');
 }
-function canSeeContact(o){return o.contactVis==='all'||!!S.session||S.admin}
 
 /* ---------- 지도 ---------- */
 const mapEl=$('map');
@@ -547,62 +589,110 @@ function openDetail(id){
   S.sel=id;renderList();setTab('map');focusOn(o);
   const tags=(o.tags||[]).filter(t=>t!==o.cat).map(t=>h('span',{class:'chip',style:'cursor:default;min-height:28px;padding:2px 10px;border:1px solid var(--line)'},t));
   const webLine=o.web?(o.web.startsWith('https://')?h('a',{href:o.web,target:'_blank',rel:'noopener noreferrer'},o.web.replace(/^https?:\/\//,'').replace(/\/$/,'')):h('span',null,o.web.replace(/^https?:\/\//,'').replace(/\/$/,''))):h('span',{style:'color:var(--sub)'},'아직 입력되지 않았어요');
-  let contact;
-  if(canSeeContact(o)){
-    const bits=[o.person?`${o.person}${o.title?' · '+o.title:''}`:null,o.contact||null].filter(Boolean);
-    contact=h('div',null,bits.length?bits.map(b=>h('div',null,b)):h('span',{style:'color:var(--sub)'},'아직 등록된 연락처가 없어요'));
-  }else{
-    contact=h('div',{class:'lockbox'},'담당자 정보와 연락처는 가입하신 분께 보여드려요.',h('div',{class:'row'},h('button',{class:'btn primary',onclick:()=>openAuth(()=>openDetail(id))},'가입 · 로그인')));
-  }
+  const dim=t=>h('span',{style:'color:var(--sub)'},t);
+  const lock=(msg)=>h('div',{class:'lockbox'},msg,h('div',{class:'row'},h('button',{class:'btn primary',onclick:()=>openAuth(()=>openDetail(id))},'가입 · 로그인')));
+  const contactBox=h('div',null,dim('불러오는 중…'));
+  const addrBox=h('div',null);
   const mine=S.session&&o.owner===S.session.id;
+  if(api){
+    api.getContact(id).then(c=>{
+      if(S.sel!==id)return;
+      if(c){
+        const bits=[c.person?`${c.person}${c.title?' · '+c.title:''}`:null,c.contact||null].filter(Boolean);
+        contactBox.replaceChildren(...(bits.length?bits.map(b=>h('div',null,b)):[dim('아직 등록된 연락처가 없어요')]));
+      }else if(!S.session)contactBox.replaceChildren(lock('담당자 정보와 연락처는 가입하신 분께 보여드려요.'));
+      else contactBox.replaceChildren(dim('아직 등록된 연락처가 없어요'));
+    }).catch(()=>{if(S.sel===id)contactBox.replaceChildren(dim('불러오지 못했어요'))});
+    if(o.zone==='kr'){
+      api.getAddress(id).then(a=>{
+        if(S.sel!==id)return;
+        const line=a&&(a.road_address||a.detail_address)?[a.road_address,a.detail_address].filter(Boolean).join(' '):'';
+        if(line)addrBox.replaceChildren(h('div',null,line));
+        else if(o.precision==='area')addrBox.replaceChildren(dim('동네 단위로만 공개한 단체예요. 상세 주소는 관리자에게만 보여요.'));
+        else if(!S.session)addrBox.replaceChildren(lock('상세 주소는 가입하신 분께 보여드려요.'));
+        else addrBox.replaceChildren(dim('등록된 상세 주소가 없어요'));
+      }).catch(()=>{});
+    }
+  }
+  let actionBtn=null;
+  if(mine||S.admin)actionBtn=h('button',{class:'btn',onclick:()=>openForm(o)},'수정하기');
+  else if(!o.owner&&o.status==='approved')actionBtn=S.myClaims.has(o.id)?h('span',{class:'badge warn'},'담당자 신청 확인 중'):h('button',{class:'btn',onclick:()=>requireLogin(()=>openClaim(o))},'이 단체 담당자예요');
   showPopup(h('div',null,
     h('div',{class:'top'},h('h2',null,o.name),h('button',{class:'btn ghost',onclick:closePopup,'aria-label':'닫기'},'닫기')),
     h('div',{class:'row'},h('span',{class:'chip',style:`cursor:default;min-height:28px;padding:2px 10px;border:1px solid var(--line)`},h('i',{style:`background:${CAT_COLOR[o.cat]||'#6B7280'}`}),o.cat),tags,
       o.status==='pending'?h('span',{class:'badge warn'},'승인 대기 중'):null),
     h('div',{class:'sec'},h('h3',null,'위치'),h('div',null,place(o)),
       o.zone==='kr'&&o.lat!=null?h('div',{class:'note'},o.precision==='exact'?'이 단체는 정확한 위치를 공개했어요':'이 단체는 동네 단위로만 표시해요'):null,
+      o.zone==='kr'?addrBox:null,
       o.note?h('div',{class:'note'},o.note):null),
     h('div',{class:'sec'},h('h3',null,'하는 일'),o.role?h('p',null,o.role):h('p',{style:'color:var(--sub)'},'아직 입력되지 않았어요. 단체 담당자께서 직접 입력하실 수 있어요.')),
     o.intro?h('div',{class:'sec'},h('h3',null,'소개'),h('p',null,o.intro)):null,
     h('div',{class:'sec'},h('h3',null,'홈페이지'),webLine),
-    h('div',{class:'sec'},h('h3',null,'담당자 · 연락처'),contact),
+    h('div',{class:'sec'},h('h3',null,'담당자 · 연락처'),contactBox),
     h('div',{class:'actions'},
       mine||S.admin?h('button',{class:'btn danger',onclick:()=>removeRec(o.id)},mine?'내 등록 삭제':'삭제(관리자)'):null,
-      h('button',{class:'btn',onclick:()=>requireLogin(()=>openForm(o))},mine?'수정하기':'이 단체 정보 입력·수정'))
+      actionBtn)
   ),CAT_COLOR[o.cat]||'#6B7280');
 }
 mapEl.addEventListener('click',e=>{if(moved){moved=false;return}if(!e.target.closest('.mk'))closePopup()});
-function removeRec(id){
-  const isBase=S.base.some(b=>b.id===id);
-  S.recs=S.recs.filter(r=>r.id!==id);save();
-  if(isBase)toast('입력하신 내용을 지웠어요');else{toast('삭제했어요')}
-  closeModal();refresh();
+async function removeRec(id){
+  if(!confirm('정말 삭제할까요? 되돌릴 수 없어요.'))return;
+  try{await api.deleteOrg(id);toast('삭제했어요');closePopup();await loadData()}catch(e){toast('삭제하지 못했어요')}
 }
 
-/* ---------- 가입·로그인 (시안: 이 브라우저에만 저장) ---------- */
+/* ---------- 데이터 불러오기 ---------- */
+async function loadData(){
+  if(!api){$('list').replaceChildren(h('div',{class:'empty'},'서버에 연결하지 못했어요. 새로고침해 주세요.'));return}
+  try{
+    const [orgs,set]=await Promise.all([api.loadOrgs(),api.loadSettings()]);
+    S.settings=set;S.orgs=orgs.map(fixPos);
+    S.myClaims=new Set(S.session?await api.myClaims(S.session.id).catch(()=>[]):[]);
+    refresh();
+  }catch(e){$('list').replaceChildren(h('div',{class:'empty'},'데이터를 불러오지 못했어요. 새로고침해 주세요.'))}
+}
+let userP=null;
+function setUser(u){
+  if((S.session&&S.session.id)===(u&&u.id))return userP||Promise.resolve();
+  S.session=u;
+  userP=(async()=>{
+    S.admin=u&&api?await api.isAdmin().catch(()=>false):false;
+    document.body.classList.toggle('admin',S.admin);
+    updateAuthBtn();await loadData();
+  })();
+  return userP;
+}
+
+/* ---------- 가입·로그인 ---------- */
 function requireLogin(cb){if(S.session)cb();else openAuth(cb)}
-function openAuth(after){
-  const name=h('input',{type:'text',autocomplete:'name',placeholder:'이름'});
+function openAuth(after,mode){
+  mode=mode||'in';
+  const up=mode==='up';
+  const name=h('input',{type:'text',autocomplete:'name',placeholder:'이름',maxlength:'30'});
   const email=h('input',{type:'email',autocomplete:'email',placeholder:'you@example.com',inputmode:'email'});
+  const pw=h('input',{type:'password',autocomplete:up?'new-password':'current-password',placeholder:'8자 이상'});
   const err=h('div',{class:'note',style:'color:#B42318;min-height:1.2em'});
+  const go=h('button',{class:'btn primary'},up?'가입하기':'로그인');
+  go.onclick=async()=>{
+    const em=email.value.trim().toLowerCase();
+    if(!/^\S+@\S+\.\S+$/.test(em)){err.textContent='이메일 주소를 확인해 주세요.';return}
+    if(pw.value.length<8){err.textContent='비밀번호는 8자 이상으로 입력해 주세요.';return}
+    if(up&&!name.value.trim()){err.textContent='이름을 입력해 주세요.';return}
+    if(!api){err.textContent='서버에 연결하지 못했어요. 새로고침해 주세요.';return}
+    go.disabled=true;err.textContent='';
+    try{
+      const r=up?await api.signUp(em,pw.value,name.value.trim()):await api.signIn(em,pw.value);
+      if(r.needConfirm){err.style.color='var(--ok)';err.textContent='확인 메일을 보냈어요. 메일의 링크를 누른 뒤 로그인해 주세요.';go.disabled=false;return}
+      await setUser(r.user);closeModal();toast(`${r.user.name}님, 환영합니다`);if(after)after();
+    }catch(e){err.style.color='#B42318';err.textContent=errMsg(e);go.disabled=false}
+  };
   modal(h('div',null,
-    h('div',{class:'top'},h('h2',null,'가입 · 로그인'),closeBtn()),
-    h('p',{class:'note'},'지도와 목록은 가입 없이 볼 수 있어요. 가입하시면 담당자 연락처를 보고, 우리 단체를 등록하고, 새 소식을 받을 수 있어요.'),
+    h('div',{class:'top'},h('h2',null,up?'가입':'로그인'),closeBtn()),
+    h('p',{class:'note'},'지도와 목록은 가입 없이 볼 수 있어요. 가입하시면 담당자 연락처와 상세 주소를 보고, 우리 단체를 등록하고, 새 소식을 받을 수 있어요.'),
     h('label',{class:'f'},'이메일',email),
-    h('label',{class:'f'},'이름 ',h('span',{class:'n'},'(처음 가입할 때만)'),name),
+    up?h('label',{class:'f'},'이름',name):null,
+    h('label',{class:'f'},'비밀번호',pw),
     err,
-    h('p',{class:'note'},'지금은 시안 단계라 입력하신 내용이 이 기기의 브라우저에만 저장됩니다. 실제 운영 버전에서는 이메일 인증을 거쳐 서버에 안전하게 저장돼요.'),
-    h('div',{class:'actions'},h('button',{class:'btn primary',onclick:()=>{
-      const em=email.value.trim().toLowerCase();
-      if(!/^\S+@\S+\.\S+$/.test(em)){err.textContent='이메일 주소를 확인해 주세요.';return}
-      let u=S.users.find(x=>x.email===em);
-      if(!u){
-        if(!name.value.trim()){err.textContent='처음 가입하시는 경우 이름을 입력해 주세요.';return}
-        u={id:'m'+Date.now().toString(36),email:em,name:name.value.trim()};S.users.push(u);
-      }
-      S.session={id:u.id,name:u.name,email:u.email};save();updateAuthBtn();closeModal();
-      toast(`${u.name}님, 환영합니다`);refresh();if(after)after();
-    }},'확인'))
+    h('div',{class:'actions'},go,h('button',{class:'btn ghost',onclick:()=>openAuth(after,up?'in':'up')},up?'이미 가입했어요':'처음이에요, 가입하기'))
   ));
 }
 function updateAuthBtn(){
@@ -613,44 +703,66 @@ function updateAuthBtn(){
 function openMenu(){
   modal(h('div',null,
     h('div',{class:'top'},h('h2',null,S.session.name+'님'),closeBtn()),
-    h('p',{class:'note'},S.session.email),
+    h('p',{class:'note'},S.session.email+(S.admin?' · 관리자':'')),
     h('div',{class:'sec'},
       h('div',{class:'row'},
         h('button',{class:'btn',onclick:()=>openForm(null)},'내 단체 등록'),
         h('button',{class:'btn',onclick:openSub},'소식 받기 설정'),
-        h('button',{class:'btn',onclick:()=>{S.admin=!S.admin;document.body.classList.toggle('admin',S.admin);closeModal();refresh();if(S.admin)openAdmin()}},S.admin?'관리자 보기 끄기':'관리자 보기 (시안)'),
         S.admin?h('button',{class:'btn',onclick:openAdmin},'관리 화면'):null)),
-    h('div',{class:'actions'},h('button',{class:'btn',onclick:()=>{S.session=null;S.admin=false;document.body.classList.remove('admin');save();updateAuthBtn();closeModal();refresh();toast('로그아웃했어요')}},'로그아웃'))
+    h('div',{class:'actions'},h('button',{class:'btn',onclick:async()=>{try{await api.signOut()}catch(e){}await setUser(null);closeModal();toast('로그아웃했어요')}},'로그아웃'))
   ),{nofocus:true});
 }
-function openSub(){
-  const news=h('input',{type:'checkbox',id:'subNews'});news.checked=!!S.sub.news;
-  const picks=new Set(S.sub.regions);
+async function openSub(){
+  let cur={news:false,regions:[]};
+  try{cur=await api.getSub(S.session.id)}catch(e){}
+  const news=h('input',{type:'checkbox',id:'subNews'});news.checked=!!cur.news;
+  const picks=new Set(cur.regions);
   const chips=SIDO.map(s=>{const b=h('button',{class:'chip',type:'button','aria-pressed':picks.has(s)?'true':'false',onclick:()=>{picks.has(s)?picks.delete(s):picks.add(s);b.setAttribute('aria-pressed',picks.has(s)?'true':'false')}},s);return b});
   modal(h('div',null,
     h('div',{class:'top'},h('h2',null,'소식 받기'),closeBtn()),
     h('div',{class:'sw'},news,h('label',{for:'subNews'},'새로 등록된 단체 소식을 메일로 받기')),
     h('div',{class:'sec'},h('h3',null,'관심 지역 (선택하면 해당 지역 소식을 먼저 알려드려요)'),h('div',{class:'tagpick'},chips)),
-    h('p',{class:'note'},'지금은 시안이라 설정만 저장되고 실제 메일은 발송되지 않아요. 운영 버전에서 메일 발송을 연결합니다.'),
-    h('div',{class:'actions'},h('button',{class:'btn primary',onclick:()=>{S.sub={news:news.checked,regions:[...picks]};save();closeModal();toast('저장했어요')}},'저장'))
+    h('p',{class:'note'},'설정은 저장되지만, 메일 발송은 아직 연결되지 않았어요.'),
+    h('div',{class:'actions'},h('button',{class:'btn primary',onclick:async()=>{try{await api.saveSub(S.session.id,{news:news.checked,regions:[...picks]});closeModal();toast('저장했어요')}catch(e){toast('저장하지 못했어요')}}},'저장'))
   ),{nofocus:true});
 }
 
+/* ---------- 담당자 신청 ---------- */
+function openClaim(o){
+  const msg=h('textarea',{maxlength:'300',placeholder:'담당자임을 확인할 수 있는 내용 (직함, 연락처 등)'});
+  const err=h('div',{class:'note',style:'color:#B42318;min-height:1.2em'});
+  const go=h('button',{class:'btn primary'},'신청하기');
+  go.onclick=async()=>{
+    if(!msg.value.trim()){err.textContent='확인할 수 있는 내용을 적어 주세요.';return}
+    go.disabled=true;
+    try{await api.addClaim(o.id,msg.value.trim(),S.session);S.myClaims.add(o.id);closeModal();toast('신청했어요. 관리자 확인 후 수정할 수 있어요');openDetail(o.id)}
+    catch(e){err.textContent='신청하지 못했어요. 이미 신청하셨을 수 있어요.';go.disabled=false}
+  };
+  modal(h('div',null,
+    h('div',{class:'top'},h('h2',null,o.name),closeBtn()),
+    h('p',{class:'note'},'이 단체의 담당자이신가요? 신청하시면 관리자가 확인한 뒤 정보를 직접 입력·수정할 수 있게 해드려요.'),
+    h('label',{class:'f'},'확인 내용',msg),err,h('div',{class:'actions'},go)
+  ));
+}
+
 /* ---------- 등록·수정 ---------- */
-function openForm(existing){
+async function openForm(existing){
   if(!S.session){openAuth(()=>openForm(existing));return}
   const o=existing||{};
-  const isBase=existing&&S.base.some(b=>b.id===existing.id);
+  let c0=null,a0=null;
+  if(existing){try{[c0,a0]=await Promise.all([api.getContact(existing.id),api.getAddress(existing.id)])}catch(e){}}
+  c0=c0||{};a0=a0||{};
   const f={
-    name:h('input',{type:'text',value:o.name||'',maxlength:'60',readonly:isBase||null}),
+    name:h('input',{type:'text',value:o.name||'',maxlength:'60'}),
     cat:h('select',null,...CATS.map(c=>h('option',{value:c.k},c.k))),
-    addr:h('input',{type:'text',placeholder:'예: 경기 성남시 분당구 정자일로 1',maxlength:'100',autocomplete:'off'}),
+    addr:h('input',{type:'text',value:a0.road_address||'',placeholder:'예: 경기 성남시 분당구 정자일로 1',maxlength:'100',autocomplete:'off'}),
+    detail:h('input',{type:'text',value:a0.detail_address||'',placeholder:'건물명, 층, 호수 (선택)',maxlength:'60'}),
     sido:h('select',null,h('option',{value:''},'시·도 선택'),...SIDO.map(s=>h('option',{value:s},s))),
     city:h('select',null,h('option',{value:''},'시·군·구 선택')),
     role:h('textarea',{maxlength:'200',placeholder:'단체가 하는 일을 한두 문장으로'},o.role||''),
-    person:h('input',{type:'text',value:o.person||(existing?'':S.session.name),maxlength:'30'}),
-    title:h('input',{type:'text',value:o.title||'',maxlength:'20',placeholder:'예: 대표'}),
-    contact:h('input',{type:'text',value:o.contact||'',maxlength:'60',placeholder:'전화번호 또는 이메일'}),
+    person:h('input',{type:'text',value:c0.person||(existing?'':S.session.name),maxlength:'30'}),
+    title:h('input',{type:'text',value:c0.title||'',maxlength:'20',placeholder:'예: 대표'}),
+    contact:h('input',{type:'text',value:c0.contact||'',maxlength:'60',placeholder:'전화번호 또는 이메일'}),
     prec:h('select',null,h('option',{value:'area'},'동네 단위로만 표시 (점선 원)'),h('option',{value:'exact'},'정확한 위치 표시 (핀)')),
     vis:h('select',null,h('option',{value:'members'},'가입한 분께만 보이기'),h('option',{value:'all'},'누구나 보이기')),
     web:h('input',{type:'url',value:o.web||'',placeholder:'https://',maxlength:'120'}),
@@ -670,21 +782,46 @@ function openForm(existing){
       else{recog.style.color='var(--warn)';recog.textContent=`${r.sido} ${r.names[0].split(' ')[0]}까지 인식했어요. 아래에서 구를 골라 주세요.`}
     }else{recog.style.color='var(--warn)';recog.textContent=(r&&r.ambiguous)?'같은 이름의 지역이 여러 곳에 있어요. 시·도부터 적어 주시거나 아래에서 골라 주세요.':'주소에서 지역을 찾지 못했어요. 아래에서 직접 골라 주세요.'}
   };
-  f.vis.value=o.contactVis||'members';
+  f.vis.value=c0.contact_vis||'members';
   f.prec.value=o.precision||'area';
+  const precNote=h('div',{class:'note'});
+  const setPrecNote=()=>{precNote.textContent=f.prec.value==='exact'?'지도에 정확한 위치로 핀이 표시돼요. 가입한 분 모두 상세 주소를 볼 수 있어요.':'지도에는 동네 단위로만 표시돼요. 상세 주소는 관리자에게만 보여요.'};
+  f.prec.onchange=setPrecNote;setPrecNote();
   const picks=new Set(o.tags||[]);
   const tagEls=TAGS.map(t=>{const b=h('button',{class:'chip',type:'button','aria-pressed':picks.has(t)?'true':'false',onclick:()=>{picks.has(t)?picks.delete(t):picks.add(t);b.setAttribute('aria-pressed',picks.has(t)?'true':'false')}},t);return b});
   const err=h('div',{class:'note',style:'color:#B42318;min-height:1.2em'});
-  const willPend=isBase||S.settings.approval;
+  const willPend=S.settings.approval&&!S.admin;
+  const go=h('button',{class:'btn primary'},existing?'저장하기':'등록하기');
+  go.onclick=async()=>{
+    const name=f.name.value.trim(),role=f.role.value.trim(),person=f.person.value.trim(),contact=f.contact.value.trim();
+    if(!name||!role||!person||!contact){err.textContent='단체명, 하는 일, 이름, 연락처를 입력해 주세요.';return}
+    if(!f.sido.value||!f.city.value){err.textContent='주소를 입력하거나 시·도와 시·군·구를 골라 주세요.';return}
+    if(f.prec.value==='exact'&&!f.addr.value.trim()){err.textContent='정확한 위치로 표시하려면 도로명 주소를 입력해 주세요.';return}
+    let web=f.web.value.trim();if(web&&!/^https?:\/\//.test(web))web='https://'+web;
+    const isNew=!existing;
+    const id=existing?existing.id:'u'+(crypto.randomUUID?crypto.randomUUID().slice(0,12):Date.now().toString(36));
+    const lc=locate(f.sido.value,f.city.value)||{lat:SIDO_C[f.sido.value][0],lng:SIDO_C[f.sido.value][1]};
+    const hh=hash(id);
+    const lat=lc.lat+((hh%100)/100-0.5)*0.03,lng=lc.lng+(((hh>>7)%100)/100-0.5)*0.03;
+    const org={id,name,cat:f.cat.value,sido:f.sido.value,city:f.city.value,zone:'kr',lat,lng,role,intro:f.intro.value.trim(),tags:[...picks],web,precision:f.prec.value,note:o.note||''};
+    go.disabled=true;err.textContent='';
+    try{
+      await api.saveOrg(org,{person,title:f.title.value.trim(),contact,vis:f.vis.value},{road:f.addr.value.trim(),detail:f.detail.value.trim(),lat:null,lng:null},isNew,S.session.id);
+      closeModal();await loadData();
+      toast(willPend?'저장했어요. 관리자 확인 후 지도에 나타나요':'저장했어요');
+      if(!willPend)setTimeout(()=>openDetail(id),150);
+    }catch(e){err.textContent='저장하지 못했어요. 잠시 후 다시 시도해 주세요.';go.disabled=false}
+  };
   modal(h('div',null,
-    h('div',{class:'top'},h('h2',null,existing?'단체 정보 입력·수정':'내 단체 등록'),closeBtn()),
+    h('div',{class:'top'},h('h2',null,existing?'단체 정보 수정':'내 단체 등록'),closeBtn()),
     h('label',{class:'f'},'단체명 ',h('span',{class:'n'},'(필수)'),f.name),
     h('label',{class:'f'},'분류',f.cat),
-    h('label',{class:'f'},'단체 주소 ',h('span',{class:'n'},'(입력하면 지역을 자동으로 찾아요)'),f.addr),
+    h('label',{class:'f'},'도로명 주소 ',h('span',{class:'n'},'(입력하면 지역을 자동으로 찾아요)'),f.addr),
     recog,
+    h('label',{class:'f'},'상세 주소',f.detail),
     h('div',{class:'two'},h('label',{class:'f'},'시·도',f.sido),h('label',{class:'f'},'시·군·구',f.city)),
     h('label',{class:'f'},'지도 표시 방식',f.prec),
-    h('div',{class:'note'},'시안에서는 주소를 저장하지 않고 시·군·구 위치로 표시해요. 운영 버전에서 도로명 주소 검색이 연결되면, "정확한 위치 표시"를 고른 단체만 실제 위치에 핀이 찍혀요.'),
+    precNote,
     h('label',{class:'f'},'단체가 하는 일 ',h('span',{class:'n'},'(필수)'),f.role),
     h('div',{class:'sec'},h('h3',null,'분야 (여러 개 선택 가능, 필터에 쓰여요)'),h('div',{class:'tagpick'},tagEls)),
     h('div',{class:'two'},h('label',{class:'f'},'이름 ',h('span',{class:'n'},'(필수)'),f.person),h('label',{class:'f'},'직함',f.title)),
@@ -693,53 +830,43 @@ function openForm(existing){
     h('label',{class:'f'},'홈페이지 ',h('span',{class:'n'},'(선택)'),f.web),
     h('label',{class:'f'},'간단 소개 ',h('span',{class:'n'},'(선택)'),f.intro),
     err,
-    h('p',{class:'note'},willPend?'등록하시면 관리자 확인 후 지도에 나타나요.':'등록하시면 바로 지도에 나타나요.'),
-    h('div',{class:'actions'},h('button',{class:'btn primary',onclick:()=>{
-      const name=f.name.value.trim(),role=f.role.value.trim(),person=f.person.value.trim(),contact=f.contact.value.trim();
-      if(!name||!role||!person||!contact){err.textContent='단체명, 하는 일, 이름, 연락처를 입력해 주세요.';return}
-      if(!f.sido.value||!f.city.value){err.textContent='주소를 입력하거나 시·도와 시·군·구를 골라 주세요.';return}
-      let web=f.web.value.trim();if(web&&!/^https?:\/\//.test(web))web='https://'+web;
-      const id=existing?existing.id:'u'+Date.now().toString(36);
-      const hh=hash(id);
-      const lc=locate(f.sido.value,f.city.value)||{lat:SIDO_C[f.sido.value][0],lng:SIDO_C[f.sido.value][1]};
-      const lat=lc.lat+((hh%100)/100-0.5)*0.03;
-      const lng=lc.lng+(((hh>>7)%100)/100-0.5)*0.03;
-      const rec={id,owner:S.session.id,status:willPend?'pending':'approved',name,cat:f.cat.value,sido:f.sido.value,city:f.city.value,lat,lng,zone:'kr',role,person,title:f.title.value.trim(),contact,contactVis:f.vis.value,web,intro:f.intro.value.trim(),tags:[...picks],precision:f.prec.value,note:'',createdAt:Date.now()};
-      S.recs=S.recs.filter(r=>r.id!==id);S.recs.push(rec);save();closeModal();refresh();
-      toast(willPend?'등록했어요. 관리자 확인 후 지도에 나타나요':'등록했어요. 지도에 바로 나타납니다');
-      if(!willPend)setTimeout(()=>openDetail(id),150);
-    }},'등록하기'))
+    h('p',{class:'note'},willPend?'저장하시면 관리자 확인 후 지도에 나타나요.':'저장하시면 바로 지도에 나타나요.'),
+    h('div',{class:'actions'},go)
   ),{nofocus:true});
 }
 
-/* ---------- 관리자 (시안) ---------- */
-function openAdmin(){
-  if(!S.admin){toast('관리자 보기가 꺼져 있어요');return}
+/* ---------- 관리자 ---------- */
+async function openAdmin(){
+  if(!S.admin){toast('관리자만 열 수 있어요');return}
   const sw=h('input',{type:'checkbox',id:'swAp'});sw.checked=!!S.settings.approval;
-  sw.onchange=()=>{S.settings.approval=sw.checked;save();toast(sw.checked?'승인제를 켰어요':'바로 공개로 바꿨어요')};
-  const pend=S.recs.filter(r=>r.status==='pending');
-  const pendEls=pend.length?pend.map(r=>{
-    const isBase=S.base.some(b=>b.id===r.id);
+  sw.onchange=async()=>{try{await api.setApproval(sw.checked);S.settings.approval=sw.checked;toast(sw.checked?'승인제를 켰어요':'바로 공개로 바꿨어요')}catch(e){sw.checked=!sw.checked;toast('바꾸지 못했어요')}};
+  let claims=[];try{claims=await api.listClaims()}catch(e){}
+  const pend=S.orgs.filter(r=>r.status==='pending');
+  const act=async(fn,msg)=>{try{await fn();toast(msg);await loadData();openAdmin()}catch(e){toast('처리하지 못했어요')}};
+  const pendEls=pend.length?pend.map(r=>h('div',{class:'card',style:'cursor:default'},
+    h('div',{class:'t'},r.name,h('span',{class:'badge'},'승인 대기')),
+    h('div',{class:'m'},r.cat+' · '+place(r)),
+    h('div',{class:'r'},r.role),
+    h('div',{class:'row'},
+      h('button',{class:'btn primary',onclick:()=>act(()=>api.approveOrg(r.id),'승인했어요')},'승인'),
+      h('button',{class:'btn danger',onclick:()=>{if(confirm('반려하면 등록이 삭제돼요. 계속할까요?'))act(()=>api.deleteOrg(r.id),'반려했어요')}},'반려')))):[h('div',{class:'note'},'승인을 기다리는 등록이 없어요.')];
+  const claimEls=claims.length?claims.map(c=>{
+    const org=S.orgs.find(x=>x.id===c.org_id);
     return h('div',{class:'card',style:'cursor:default'},
-      h('div',{class:'t'},r.name,h('span',{class:'badge'},isBase?'기존 단체 정보 수정':'새 등록')),
-      h('div',{class:'m'},r.cat+' · '+place(r)),
-      h('div',{class:'r'},r.role),
+      h('div',{class:'t'},(org?org.name:c.org_id),h('span',{class:'badge'},'담당자 신청')),
+      h('div',{class:'m'},`${c.user_name} · ${c.user_email}`),
+      h('div',{class:'r'},c.message),
       h('div',{class:'row'},
-        h('button',{class:'btn primary',onclick:()=>{r.status='approved';save();openAdmin();refresh();toast('승인했어요')}},'승인'),
-        h('button',{class:'btn danger',onclick:()=>{S.recs=S.recs.filter(x=>x!==r);save();openAdmin();refresh();toast('반려했어요')}},'반려')));
-  }):[h('div',{class:'note'},'승인을 기다리는 등록이 없어요.')];
-  const mine=S.recs.filter(r=>r.status==='approved');
+        h('button',{class:'btn primary',onclick:()=>act(()=>api.resolveClaim(c,true),'담당자로 지정했어요')},'승인'),
+        h('button',{class:'btn danger',onclick:()=>act(()=>api.resolveClaim(c,false),'반려했어요')},'반려')));
+  }):[h('div',{class:'note'},'담당자 신청이 없어요.')];
   modal(h('div',null,
     h('div',{class:'top'},h('h2',null,'관리'),closeBtn()),
     h('div',{class:'sec'},h('h3',null,'공개 방식'),
       h('div',{class:'sw'},sw,h('label',{for:'swAp'},'관리자 승인 후 공개 (끄면 등록 즉시 공개)')),
-      h('div',{class:'note'},'기존 단체의 정보를 다른 분이 고치는 경우는 이 설정과 상관없이 항상 승인을 거칩니다.')),
+      h('div',{class:'note'},'승인제를 켜면 새 등록과 수정이 모두 승인을 거쳐요.')),
     h('div',{class:'sec'},h('h3',null,`승인 대기 ${pend.length}건`),h('div',{style:'display:flex;flex-direction:column;gap:8px'},pendEls)),
-    h('div',{class:'sec'},h('h3',null,`사용자 등록·수정 ${mine.length}건`),
-      mine.length?h('div',{class:'row'},mine.map(r=>h('span',{class:'badge'},r.name))):h('div',{class:'note'},'아직 없어요.'),
-      h('div',{class:'row'},
-        h('button',{class:'btn',onclick:()=>{const t=JSON.stringify(S.recs,null,1);const ta=h('textarea',{style:'width:100%;min-height:120px',readonly:true},t);navigator.clipboard&&navigator.clipboard.writeText(t).then(()=>toast('복사했어요'),()=>toast('아래 내용을 직접 복사해 주세요'));$('modalRoot').querySelector('.sheet').append(ta)}},'등록 내용 복사'),
-        h('button',{class:'btn danger',onclick:()=>{S.recs=[];save();openAdmin();refresh();toast('시안 입력 내용을 모두 지웠어요')}},'시안 입력 내용 모두 지우기')))
+    h('div',{class:'sec'},h('h3',null,`담당자 신청 ${claims.length}건`),h('div',{style:'display:flex;flex-direction:column;gap:8px'},claimEls))
   ),{nofocus:true});
 }
 
@@ -752,11 +879,12 @@ function setTab(t){
 }
 $('tabMap').onclick=()=>setTab('map');$('tabList').onclick=()=>setTab('list');
 updateAuthBtn();buildFilters();
-Promise.all([fetch('geo.json').then(r=>r.json()),fetch('orgs.json').then(r=>r.json()),fetch('munis.json').then(r=>r.json())]).then(([g,o,mu])=>{
+Promise.all([fetch('geo.json').then(r=>r.json()),fetch('munis.json').then(r=>r.json())]).then(async([g,mu])=>{
   G=g;S.munis=mu;indexMunis();
-  for(const x of o){if(x.zone==='kr'){const l=locate(x.sido,x.city);if(l){x.lat=l.lat;x.lng=l.lng}}}
-  S.base=o;buildMap();renderList();renderStats();
+  buildMap();
   if(rectSize().w>20){view.ready=true;fit()}
+  await loadData();
+  if(api)api.onAuth(u=>{if(u)setUser(u)});
 }).catch(()=>{$('list').replaceChildren(h('div',{class:'empty'},'데이터를 불러오지 못했어요. 새로고침해 주세요.'))});
 </script>
 </body>
