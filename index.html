@@ -141,6 +141,21 @@ label.f textarea{min-height:70px;resize:vertical}
 body.admin .adminbar{display:block}
 @media (prefers-color-scheme:dark){.adminbar{background:#3A2E12;color:#F2C879}}
 .empty{color:var(--sub);text-align:center;padding:28px 10px}
+
+#kmap{position:absolute;inset:0;display:none;z-index:0}
+body.kon #kmap{display:block}
+body.kon #map{display:none}
+body.kon .mapfloat,body.kon .mapctl,body.kon .popup{z-index:5}
+body.kon .maphint{z-index:5;bottom:34px}
+.km{position:relative;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.km .dot{width:16px;height:16px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.km .ring{width:26px;height:26px;border-radius:50%;border:2px dashed;position:relative}
+.km .ring::after{content:"";position:absolute;left:50%;top:50%;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;background:currentColor}
+.km .cl{width:30px;height:30px;border-radius:50%;background:#374151;color:#fff;border:2px solid #fff;font:700 13px/26px system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.km.sel .dot,.km.sel .ring{outline:2.5px solid #111827;outline-offset:2px}
+.km.pend{opacity:.6}
+.km .kl{position:absolute;left:100%;top:50%;transform:translateY(-50%);margin-left:6px;white-space:nowrap;font:600 12.5px system-ui,sans-serif;color:#111;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;pointer-events:none}
+.addrrow{display:flex;gap:6px}.addrrow input{flex:1;min-width:0}
 </style>
 </head>
 <body>
@@ -166,6 +181,7 @@ body.admin .adminbar{display:block}
   </section>
   <section id="mapPane" aria-label="지도">
     <svg id="map" role="img" aria-label="대한민국 지도에 단체 위치를 표시한 화면"></svg>
+    <div id="kmap" aria-label="지도"></div>
     <div class="mapfloat">
       <div class="seg" id="seg" role="group" aria-label="지역 범위"><button id="segKr" aria-pressed="true">대한민국</button><button id="segAb" aria-pressed="false">해외</button></div>
       <div class="chips" id="chips" role="group" aria-label="분류"></div>
@@ -187,6 +203,7 @@ body.admin .adminbar{display:block}
 <div id="modalRoot"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js" async></script>
 <script>
 "use strict";
 /* ---------- 기본 값 ---------- */
@@ -331,6 +348,7 @@ function fixPos(o){
   if(o.zone!=='kr')return o;
   const l=locate(o.sido,o.city);
   if(o.precision==='exact'&&o.lat!=null)return o;
+  if(o.owner&&o.lat!=null)return o;
   if(l){
     const hh=hash(o.id);
     o.lat=l.lat+(o.owner?((hh%100)/100-0.5)*0.03:0);
@@ -370,6 +388,7 @@ const mapEl=$('map');
 let G=null;
 const view={cx:0,cy:0,z:1,z0:1};
 let layerMk=null,layerLb=null,raf=0;
+const KM={on:false,map:null,ovs:[],prov:[],muni:null};
 function proj(lat,lng){return [(lng-G.LON0)*G.K*G.S,(G.LAT1-lat)*G.S]}
 function rectSize(){const r=mapEl.getBoundingClientRect();return {w:Math.max(r.width,10),h:Math.max(r.height,10),l:r.left,t:r.top}}
 function setViewBox(){
@@ -388,7 +407,7 @@ function fit(){
   view.z0=Math.min(r.w/G.W,r.h/G.H)*0.96;view.z=view.z0;view.cx=G.W/2;view.cy=G.H/2;
   schedule();
 }
-function schedule(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;clampView();setViewBox();drawMarkers()})}
+function schedule(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;if(KM.on){drawKMarkers();return}clampView();setViewBox();drawMarkers()})}
 function zoomAt(px,py,factor){
   const r=rectSize();
   const ux=view.cx+(px-r.l-r.w/2)/view.z,uy=view.cy+(py-r.t-r.h/2)/view.z;
@@ -485,8 +504,150 @@ function zoomToCluster(c){
 }
 function focusOn(o){
   if(o.zone!=='kr'||o.lat==null)return;
+  if(KM.on){kFocus(o);return}
   const [x,y]=proj(o.lat,o.lng);
   view.z=Math.max(view.z,view.z0*6);view.cx=x;view.cy=y;schedule();
+}
+
+/* ---------- 실제 지도 (카카오맵) : 불러오지 못하면 위의 경계 지도가 그대로 쓰여요 ---------- */
+function loadKakao(){
+  return new Promise((res,rej)=>{
+    if(window.kakao&&kakao.maps&&kakao.maps.load)return kakao.maps.load(res);
+    const sc=document.createElement('script');
+    sc.src='https://dapi.kakao.com/v2/maps/sdk.js?appkey='+KAKAO_KEY+'&libraries=services&autoload=false';
+    const t=setTimeout(()=>rej(new Error('timeout')),8000);
+    sc.onload=()=>{clearTimeout(t);try{kakao.maps.load(res)}catch(e){rej(e)}};
+    sc.onerror=()=>{clearTimeout(t);rej(new Error('load'))};
+    document.head.append(sc);
+  });
+}
+function kgeo(q){
+  return new Promise(res=>{
+    try{
+      if(!(window.kakao&&kakao.maps&&kakao.maps.services))return res(null);
+      new kakao.maps.services.Geocoder().addressSearch(q,(r,st)=>{res(st===kakao.maps.services.Status.OK&&r&&r[0]?{lat:+r[0].y,lng:+r[0].x}:null)});
+    }catch(e){res(null)}
+  });
+}
+function d2paths(d){
+  const out=[];
+  for(const sub of d.split('M').slice(1)){
+    const pts=[];
+    for(const m of sub.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)){
+      const x=+m[1],y=+m[2];
+      pts.push(new kakao.maps.LatLng(G.LAT1-y/G.S,x/(G.K*G.S)+G.LON0));
+    }
+    if(pts.length>2)out.push(pts);
+  }
+  return out;
+}
+function bboxOf(d){
+  let a=1e9,b=1e9,c=-1e9,e=-1e9;
+  for(const m of d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)){
+    const x=+m[1],y=+m[2];if(x<a)a=x;if(x>c)c=x;if(y<b)b=y;if(y>e)e=y;
+  }
+  const lng=v=>v/(G.K*G.S)+G.LON0,lat=v=>G.LAT1-v/G.S;
+  return {w:lng(a),e:lng(c),n:lat(b),s:lat(e)};
+}
+function poly(path,weight,color,op){
+  return new kakao.maps.Polygon({path,strokeWeight:weight,strokeColor:color,strokeOpacity:op,fillColor:'#ffffff',fillOpacity:0});
+}
+function syncPolys(){
+  if(!KM.on)return;
+  const map=KM.map,lvl=map.getLevel();
+  if(!KM.prov.length){
+    for(const p of G.provs)for(const path of d2paths(p.d))KM.prov.push(poly(path,2,'#5B6B7E',.85));
+    for(const pg of KM.prov)pg.setMap(map);
+  }
+  if(!KM.muni){
+    KM.muni=S.munis.map(m=>({m,bb:bboxOf(m.d),pg:null,on:false}));
+  }
+  const bd=map.getBounds(),sw=bd.getSouthWest(),ne=bd.getNorthEast();
+  const show=lvl<=10;
+  for(const it of KM.muni){
+    const vis=show&&!(it.bb.e<sw.getLng()||it.bb.w>ne.getLng()||it.bb.n<sw.getLat()||it.bb.s>ne.getLat());
+    if(vis&&!it.pg){it.pg=d2paths(it.m.d).map(p=>poly(p,1,'#8E9BAA',.7))}
+    if(vis!==it.on){it.on=vis;if(it.pg)for(const pg of it.pg)pg.setMap(vis?map:null)}
+  }
+}
+function kRaw(){
+  return entries().filter(o=>o.zone==='kr'&&o.lat!=null&&passes(o)&&(o.status==null||o.status==='approved'||S.admin||(S.session&&o.owner===S.session.id)));
+}
+function kEl(cls,inner,color){const el=document.createElement('div');el.className='km '+cls;if(inner)el.append(inner);if(color)el.style.color=color;return el}
+function drawKMarkers(){
+  if(!KM.on)return;
+  const map=KM.map,pr=map.getProjection(),lvl=map.getLevel();
+  for(const ov of KM.ovs)ov.setMap(null);KM.ovs=[];
+  const box=$('kmap'),W=box.clientWidth,H=box.clientHeight;
+  const groups=new Map();
+  for(const o of kRaw()){const k=o.lat.toFixed(4)+','+o.lng.toFixed(4);(groups.get(k)||groups.set(k,[]).get(k)).push(o)}
+  const items=[];
+  for(const arr of groups.values()){
+    arr.forEach((o,i)=>{
+      const p=pr.containerPointFromCoords(new kakao.maps.LatLng(o.lat,o.lng));
+      let x=p.x,y=p.y;
+      if(arr.length>1&&lvl<=4){const a=2*Math.PI*i/arr.length;x+=Math.cos(a)*16;y+=Math.sin(a)*16}
+      if(x<-60||y<-60||x>W+60||y>H+60)return;
+      items.push({o,x,y});
+    });
+  }
+  const cl=[];
+  for(const it of items){
+    let c=null,best=26;
+    for(const k of cl){const d=Math.hypot(k.x-it.x,k.y-it.y);if(d<best){best=d;c=k}}
+    if(c){const n=c.items.length;c.items.push(it);c.x=(c.x*n+it.x)/(n+1);c.y=(c.y*n+it.y)/(n+1)}
+    else cl.push({x:it.x,y:it.y,items:[it]});
+  }
+  const put=(el,x,y,z)=>{
+    const ov=new kakao.maps.CustomOverlay({position:pr.coordsFromContainerPoint(new kakao.maps.Point(x,y)),content:el,xAnchor:.5,yAnchor:.5,zIndex:z,clickable:true});
+    ov.setMap(map);KM.ovs.push(ov);
+  };
+  for(const c of cl){
+    if(c.items.length>1){
+      const el=kEl('',h('div',{class:'cl'},String(c.items.length)));
+      el.setAttribute('role','button');el.setAttribute('aria-label',`단체 ${c.items.length}곳 묶음, 누르면 확대`);
+      el.onclick=e=>{e.stopPropagation();kZoomTo(c)};
+      put(el,c.x,c.y,2);
+    }else{
+      const o=c.items[0].o,sel=S.sel===o.id,col=CAT_COLOR[o.cat]||'#6B7280';
+      const inner=o.precision==='exact'?h('div',{class:'dot',style:`background:${col}`}):h('div',{class:'ring',style:`border-color:${col};background:${col}47`});
+      const el=kEl((sel?'sel ':'')+(o.status==='pending'?'pend':''),inner,col);
+      el.setAttribute('role','button');el.setAttribute('aria-label',o.name);
+      if(lvl<=5||sel)el.append(h('span',{class:'kl'},o.name));
+      el.onclick=e=>{e.stopPropagation();openDetail(o.id)};
+      put(el,c.x,c.y,sel?4:3);
+    }
+  }
+}
+function kZoomTo(c){
+  const map=KM.map,pr=map.getProjection();
+  const b=new kakao.maps.LatLngBounds();
+  for(const it of c.items)b.extend(new kakao.maps.LatLng(it.o.lat,it.o.lng));
+  const a=c.items[0].o;
+  if(c.items.every(it=>it.o.lat===a.lat&&it.o.lng===a.lng)){map.setLevel(2);map.setCenter(new kakao.maps.LatLng(a.lat,a.lng))}
+  else map.setBounds(b,70,70,70,70);
+}
+function kFocus(o){
+  const map=KM.map;
+  map.setLevel(Math.min(map.getLevel(),4));
+  map.setCenter(new kakao.maps.LatLng(o.lat,o.lng));
+}
+function kFit(){
+  const b=new kakao.maps.LatLngBounds(new kakao.maps.LatLng(33.0,124.6),new kakao.maps.LatLng(38.7,131.0));
+  KM.map.setBounds(b);
+}
+async function initKMap(){
+  try{await loadKakao()}catch(e){return}
+  try{
+    const map=new kakao.maps.Map($('kmap'),{center:new kakao.maps.LatLng(36.4,127.8),level:12});
+    KM.map=map;KM.on=true;document.body.classList.add('kon');
+    map.setMaxLevel(13);
+    kFit();
+    kakao.maps.event.addListener(map,'idle',()=>{drawKMarkers();syncPolys()});
+    kakao.maps.event.addListener(map,'click',()=>closePopup());
+    new ResizeObserver(()=>{if($('kmap').clientWidth>20){map.relayout();drawKMarkers()}}).observe($('kmap'));
+    syncPolys();drawKMarkers();
+  }catch(e){KM.on=false;document.body.classList.remove('kon')}
 }
 /* 끌기·확대 */
 const ptrs=new Map();let moved=false;
@@ -508,9 +669,9 @@ mapEl.addEventListener('pointermove',e=>{
 const endP=e=>{ptrs.delete(e.pointerId)};
 mapEl.addEventListener('pointerup',endP);mapEl.addEventListener('pointercancel',endP);mapEl.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')endP(e)});
 mapEl.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.clientX,e.clientY,e.deltaY<0?1.25:0.8)},{passive:false});
-$('zin').onclick=()=>{const r=rectSize();zoomAt(r.l+r.w/2,r.t+r.h/2,1.6)};
-$('zout').onclick=()=>{const r=rectSize();zoomAt(r.l+r.w/2,r.t+r.h/2,1/1.6)};
-$('zfit').onclick=fit;
+$('zin').onclick=()=>{if(KM.on){KM.map.setLevel(KM.map.getLevel()-1,{animate:true});return}const r=rectSize();zoomAt(r.l+r.w/2,r.t+r.h/2,1.6)};
+$('zout').onclick=()=>{if(KM.on){KM.map.setLevel(KM.map.getLevel()+1,{animate:true});return}const r=rectSize();zoomAt(r.l+r.w/2,r.t+r.h/2,1/1.6)};
+$('zfit').onclick=()=>{if(KM.on)kFit();else fit()};
 new ResizeObserver(()=>{if(G&&rectSize().w>20){if(!view.ready){view.ready=true;fit()}else schedule()}}).observe(mapEl);
 
 /* ---------- 필터·목록 ---------- */
@@ -755,7 +916,7 @@ async function openForm(existing){
   const f={
     name:h('input',{type:'text',value:o.name||'',maxlength:'60'}),
     cat:h('select',null,...CATS.map(c=>h('option',{value:c.k},c.k))),
-    addr:h('input',{type:'text',value:a0.road_address||'',placeholder:'예: 경기 성남시 분당구 정자일로 1',maxlength:'100',autocomplete:'off'}),
+    addr:h('input',{type:'text',value:a0.road_address||'',placeholder:'주소 검색을 눌러 선택하세요',maxlength:'100',autocomplete:'off'}),
     detail:h('input',{type:'text',value:a0.detail_address||'',placeholder:'건물명, 층, 호수 (선택)',maxlength:'60'}),
     sido:h('select',null,h('option',{value:''},'시·도 선택'),...SIDO.map(s=>h('option',{value:s},s))),
     city:h('select',null,h('option',{value:''},'시·군·구 선택')),
@@ -770,10 +931,30 @@ async function openForm(existing){
   };
   f.cat.value=o.cat||'교회';
   const recog=h('div',{class:'note',style:'min-height:1.3em'});
+  let pick=null;
+  const pc=h('div',{style:'display:none;height:430px;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:6px 0'});
+  const pcBtn=h('button',{class:'btn',type:'button'},'주소 검색');
+  const sidoOf=n=>{for(const k of Object.keys(SIDO_ALIAS))if(SIDO_ALIAS[k].includes(n)||n.startsWith(k))return k;return ''};
+  pcBtn.onclick=()=>{
+    if(!(window.daum&&daum.Postcode)){toast('주소 검색을 불러오지 못했어요. 주소를 직접 입력해 주세요');return}
+    pc.style.display='block';pc.replaceChildren();
+    new daum.Postcode({width:'100%',height:'100%',oncomplete:d=>{
+      pc.style.display='none';
+      const road=d.roadAddress||d.address;
+      f.addr.value=road;
+      const sd=sidoOf(d.sido||''),sg=(d.sigungu||'').trim();
+      pick={road,sido:sd,sigungu:sg,bname:d.bname||''};
+      if(sd){f.sido.value=sd;fillCities();
+        const hit=(byS[sd]||[]).find(m=>m.n===sg)||(byS[sd]||[]).find(m=>sg&&m.n.startsWith(sg.split(' ')[0])&&m.n.endsWith(sg.split(' ').pop()));
+        if(hit)f.city.value=hit.n;else{const l=locate(sd,sg);if(l&&l.names.length===1)f.city.value=l.names[0]}}
+      recog.style.color='var(--ok)';recog.textContent=`선택한 주소: ${road}`;
+    }}).embed(pc);
+  };
   const fillCities=()=>{f.city.replaceChildren(h('option',{value:''},'시·군·구 선택'),...(byS[f.sido.value]||[]).map(m=>h('option',{value:m.n},m.n)))};
   if(o.zone==='kr'&&o.sido){f.sido.value=o.sido;fillCities();const l=locate(o.sido,o.city);if(l&&l.names.length===1)f.city.value=l.names[0]}
   f.sido.onchange=()=>{fillCities()};
   f.addr.oninput=()=>{
+    pick=null;
     const r=geocodeAddress(f.addr.value);
     if(!f.addr.value.trim()){recog.textContent='';return}
     if(r&&r.names&&r.names.length){
@@ -802,11 +983,22 @@ async function openForm(existing){
     const id=existing?existing.id:'u'+(crypto.randomUUID?crypto.randomUUID().slice(0,12):Date.now().toString(36));
     const lc=locate(f.sido.value,f.city.value)||{lat:SIDO_C[f.sido.value][0],lng:SIDO_C[f.sido.value][1]};
     const hh=hash(id);
-    const lat=lc.lat+((hh%100)/100-0.5)*0.03,lng=lc.lng+(((hh>>7)%100)/100-0.5)*0.03;
-    const org={id,name,cat:f.cat.value,sido:f.sido.value,city:f.city.value,zone:'kr',lat,lng,role,intro:f.intro.value.trim(),tags:[...picks],web,precision:f.prec.value,note:o.note||''};
+    let lat=lc.lat+((hh%100)/100-0.5)*0.03,lng=lc.lng+(((hh>>7)%100)/100-0.5)*0.03;
+    const road=f.addr.value.trim();
     go.disabled=true;err.textContent='';
+    const ex=road?await kgeo(road):null;
+    const svc=!!(window.kakao&&kakao.maps&&kakao.maps.services);
+    if(f.prec.value==='exact'&&svc&&!ex){err.textContent='주소를 찾지 못했어요. 주소 검색 버튼으로 선택해 주세요.';go.disabled=false;return}
+    if(f.prec.value==='exact'){if(ex){lat=ex.lat;lng=ex.lng}}
+    else{
+      const q=pick&&pick.bname?`${pick.sido} ${pick.sigungu} ${pick.bname}`:'';
+      const dp=q?await kgeo(q):null;
+      const base=dp||ex;
+      if(base){lat=base.lat+((hh%100)/100-0.5)*0.004;lng=base.lng+(((hh>>7)%100)/100-0.5)*0.004}
+    }
+    const org={id,name,cat:f.cat.value,sido:f.sido.value,city:f.city.value,zone:'kr',lat,lng,role,intro:f.intro.value.trim(),tags:[...picks],web,precision:f.prec.value,note:o.note||''};
     try{
-      await api.saveOrg(org,{person,title:f.title.value.trim(),contact,vis:f.vis.value},{road:f.addr.value.trim(),detail:f.detail.value.trim(),lat:null,lng:null},isNew,S.session.id);
+      await api.saveOrg(org,{person,title:f.title.value.trim(),contact,vis:f.vis.value},{road,detail:f.detail.value.trim(),lat:ex?ex.lat:null,lng:ex?ex.lng:null},isNew,S.session.id);
       closeModal();await loadData();
       toast(willPend?'저장했어요. 관리자 확인 후 지도에 나타나요':'저장했어요');
       if(!willPend)setTimeout(()=>openDetail(id),150);
@@ -816,7 +1008,8 @@ async function openForm(existing){
     h('div',{class:'top'},h('h2',null,existing?'단체 정보 수정':'내 단체 등록'),closeBtn()),
     h('label',{class:'f'},'단체명 ',h('span',{class:'n'},'(필수)'),f.name),
     h('label',{class:'f'},'분류',f.cat),
-    h('label',{class:'f'},'도로명 주소 ',h('span',{class:'n'},'(입력하면 지역을 자동으로 찾아요)'),f.addr),
+    h('label',{class:'f'},'도로명 주소 ',h('span',{class:'n'},'(검색해서 선택하면 위치가 정확히 잡혀요)'),h('div',{class:'addrrow'},f.addr,pcBtn)),
+    pc,
     recog,
     h('label',{class:'f'},'상세 주소',f.detail),
     h('div',{class:'two'},h('label',{class:'f'},'시·도',f.sido),h('label',{class:'f'},'시·군·구',f.city)),
@@ -875,7 +1068,7 @@ $('btnReg').onclick=()=>requireLogin(()=>openForm(null));
 function setTab(t){
   $('main').dataset.tab=t;
   $('tabMap').setAttribute('aria-selected',t==='map');$('tabList').setAttribute('aria-selected',t==='list');
-  if(t==='map')requestAnimationFrame(()=>{if(view.ready){schedule()}});
+  if(t==='map')requestAnimationFrame(()=>{if(KM.on){KM.map.relayout();drawKMarkers()}else if(view.ready){schedule()}});
 }
 $('tabMap').onclick=()=>setTab('map');$('tabList').onclick=()=>setTab('list');
 updateAuthBtn();buildFilters();
@@ -884,6 +1077,7 @@ Promise.all([fetch('geo.json').then(r=>r.json()),fetch('munis.json').then(r=>r.j
   buildMap();
   if(rectSize().w>20){view.ready=true;fit()}
   await loadData();
+  initKMap();
   if(api)api.onAuth(u=>{if(u)setUser(u)});
 }).catch(()=>{$('list').replaceChildren(h('div',{class:'empty'},'데이터를 불러오지 못했어요. 새로고침해 주세요.'))});
 </script>
