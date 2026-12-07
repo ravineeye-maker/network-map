@@ -156,6 +156,11 @@ body.kon .maphint{z-index:5;bottom:34px}
 .km.pend{opacity:.6}
 .km .kl{position:absolute;left:100%;top:50%;transform:translateY(-50%);margin-left:6px;white-space:nowrap;font:600 12.5px system-ui,sans-serif;color:#111;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;pointer-events:none}
 .addrrow{display:flex;gap:6px}.addrrow input{flex:1;min-width:0}
+
+.badge.red{color:#B91C1C;border-color:#DC2626;background:color-mix(in srgb,#DC2626 10%,var(--bg))}
+.prbox{border-left:3px solid #DC2626;padding-left:10px}
+.km .pr{position:absolute;inset:-7px;border-radius:50%;border:3px solid #DC2626;pointer-events:none}
+.km.cpr .cl{box-shadow:0 0 0 3px #DC2626}
 </style>
 </head>
 <body>
@@ -192,7 +197,7 @@ body.kon .maphint{z-index:5;bottom:34px}
       <button class="btn" id="zout" aria-label="축소">−</button>
       <button class="btn" id="zfit" aria-label="전체 보기" style="font-size:13px">전체</button>
     </div>
-    <div class="maphint">점선 원은 동네 단위, 채워진 점은 정확한 위치입니다. 해외 단체는 목록에서 볼 수 있어요.</div>
+    <div class="maphint">점선 원은 동네 단위, 채워진 점은 정확한 위치입니다. 빨간 테두리는 기도회·신우회가 있는 곳이에요. 해외 단체는 목록에서 볼 수 있어요.</div>
   </section>
 </main>
 <nav class="tabs" role="tablist">
@@ -207,7 +212,7 @@ body.kon .maphint{z-index:5;bottom:34px}
 <script>
 "use strict";
 /* ---------- 기본 값 ---------- */
-const CATS=[{k:'교회',c:'#2F6DB5'},{k:'기업',c:'#D9822B'},{k:'비영리단체',c:'#2E9D6B'},{k:'선교단체',c:'#8A4FBF'},{k:'후원·기타',c:'#6B7280'}];
+const CATS=[{k:'교회',c:'#2F6DB5'},{k:'기업',c:'#D9822B'},{k:'비영리단체',c:'#2E9D6B'},{k:'선교단체',c:'#8A4FBF'},{k:'기타',c:'#6B7280'}];
 const CAT_COLOR=Object.fromEntries(CATS.map(c=>[c.k,c.c]));
 const SIDO=['서울','부산','대구','인천','광주','대전','울산','세종','경기','강원','충북','충남','전북','전남','경북','경남','제주'];
 const SIDO_C={서울:[37.5665,126.978],부산:[35.1796,129.0756],대구:[35.8714,128.6014],인천:[37.4563,126.7052],광주:[35.1595,126.8526],대전:[36.3504,127.3845],울산:[35.5384,129.3114],세종:[36.48,127.289],경기:[37.4138,127.5183],강원:[37.8228,128.1555],충북:[36.6357,127.4912],충남:[36.5184,126.8],전북:[35.7175,127.153],전남:[34.8161,126.4629],경북:[36.576,128.5056],경남:[35.2383,128.6925],제주:[33.4996,126.5312]};
@@ -221,8 +226,8 @@ function makeApi(){
   if(!window.supabase)throw new Error('no supabase');
   const sb=window.supabase.createClient(SB_URL,SB_KEY);
   const ck=r=>{if(r.error)throw r.error;return r.data};
-  const rowToOrg=r=>({id:r.id,owner:r.owner,status:r.status,name:r.name,cat:r.cat,sido:r.sido,city:r.city,zone:r.zone,lat:r.lat,lng:r.lng,role:r.role||'',intro:r.intro||'',tags:r.tags||[],web:r.web||'',precision:r.prec,note:r.note||''});
-  const orgToRow=o=>({id:o.id,name:o.name,cat:o.cat,sido:o.sido,city:o.city,zone:o.zone,lat:o.lat,lng:o.lng,role:o.role,intro:o.intro,tags:o.tags,web:o.web,prec:o.precision,note:o.note||''});
+  const rowToOrg=r=>({id:r.id,owner:r.owner,status:r.status,name:r.name,cat:r.cat,sido:r.sido,city:r.city,zone:r.zone,lat:r.lat,lng:r.lng,role:r.role||'',intro:r.intro||'',tags:r.tags||[],web:r.web||'',precision:r.prec,note:r.note||'',kind:r.kind||'org',chaplain:!!r.chaplain,prayer:!!r.prayer,pName:r.prayer_name||'',pFreq:r.prayer_freq||'',pDay:r.prayer_day||'',pTime:r.prayer_time||'',pNote:r.prayer_note||''});
+  const orgToRow=o=>({id:o.id,name:o.name,cat:o.cat,sido:o.sido,city:o.city,zone:o.zone,lat:o.lat,lng:o.lng,role:o.role,intro:o.intro,tags:o.tags,web:o.web,prec:o.precision,note:o.note||'',kind:o.kind||'org',chaplain:!!o.chaplain,prayer:!!o.prayer,prayer_name:o.pName||'',prayer_freq:o.pFreq||'',prayer_day:o.pDay||'',prayer_time:o.pTime||'',prayer_note:o.pNote||''});
   const user=u=>u?{id:u.id,email:u.email||'',name:(u.user_metadata&&u.user_metadata.name)||(u.email||'').split('@')[0]}:null;
   return {
     onAuth(cb){sb.auth.onAuthStateChange((ev,sess)=>{if(ev==='TOKEN_REFRESHED'||ev==='USER_UPDATED'||ev==='PASSWORD_RECOVERY')return;setTimeout(()=>cb(user(sess&&sess.user)),0)})},
@@ -266,7 +271,7 @@ function errMsg(e){
 const S={
   orgs:[],geo:null,settings:{approval:false},session:null,myClaims:new Set(),
   admin:false,sel:null,
-  f:{q:'',cats:new Set(),sido:'',city:'',tag:''},munis:[]
+  f:{q:'',cats:new Set(),sido:'',city:'',tag:'',prayer:false,chaplain:false},munis:[]
 };
 
 /* ---------- 도우미 ---------- */
@@ -371,6 +376,8 @@ function passes(o){
   }
   if(f.city&&!(o.muniNames||[]).includes(f.city))return false;
   if(f.tag&&!(o.tags||[]).includes(f.tag))return false;
+  if(f.prayer&&!o.prayer)return false;
+  if(f.chaplain&&!o.chaplain)return false;
   if(f.q){
     const s=[o.name,o.role,o.intro,o.city,o.sido,(o.tags||[]).join(' ')].join(' ').toLowerCase();
     if(!s.includes(f.q.toLowerCase()))return false;
@@ -471,6 +478,7 @@ function drawMarkers(){
     if(c.items.length>1){
       const g=sv('g',{class:'mk',role:'button',tabindex:'0','aria-label':`단체 ${c.items.length}곳 묶음, 누르면 확대`,
         onclick:()=>zoomToCluster(c),onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();zoomToCluster(c)}}});
+      if(c.items.some(it=>it.o.prayer))g.append(sv('circle',{cx:c.x,cy:c.y,r:19/z,fill:'none',stroke:'#DC2626','stroke-width':3/z}));
       g.append(sv('circle',{cx:c.x,cy:c.y,r:15/z,fill:'#374151',stroke:'#fff','stroke-width':2/z}));
       g.append(sv('text',{x:c.x,y:c.y+4.5/z,'text-anchor':'middle',fill:'#fff','font-size':13/z,'font-weight':'700','pointer-events':'none'},String(c.items.length)));
       layerMk.append(g);
@@ -480,6 +488,7 @@ function drawMarkers(){
       const g=sv('g',{class:'mk',role:'button',tabindex:'0','aria-label':o.name,
         onclick:()=>openDetail(o.id),onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(o.id)}}});
       const col=CAT_COLOR[o.cat]||'#6B7280';
+      if(o.prayer)g.append(sv('circle',{cx:x,cy:y,r:(o.precision==='exact'?13:18)/z,fill:'none',stroke:'#DC2626','stroke-width':3/z}));
       if(sel)g.append(sv('circle',{cx:x,cy:y,r:(o.precision==='exact'?14:17)/z,fill:'none',stroke:'#111827','stroke-width':2.5/z}));
       if(o.precision==='exact'){
         g.append(sv('circle',{cx:x,cy:y,r:(sel?9:8)/z,fill:col,stroke:'#fff','stroke-width':2/z,opacity:o.status==='pending'?.55:1}));
@@ -604,7 +613,7 @@ function drawKMarkers(){
   };
   for(const c of cl){
     if(c.items.length>1){
-      const el=kEl('',h('div',{class:'cl'},String(c.items.length)));
+      const el=kEl(c.items.some(it=>it.o.prayer)?'cpr':'',h('div',{class:'cl'},String(c.items.length)));
       el.setAttribute('role','button');el.setAttribute('aria-label',`단체 ${c.items.length}곳 묶음, 누르면 확대`);
       el.onclick=e=>{e.stopPropagation();kZoomTo(c)};
       put(el,c.x,c.y,2);
@@ -613,6 +622,7 @@ function drawKMarkers(){
       const inner=o.precision==='exact'?h('div',{class:'dot',style:`background:${col}`}):h('div',{class:'ring',style:`border-color:${col};background:${col}47`});
       const el=kEl((sel?'sel ':'')+(o.status==='pending'?'pend':''),inner,col);
       el.setAttribute('role','button');el.setAttribute('aria-label',o.name);
+      if(o.prayer)el.append(h('span',{class:'pr'}));
       if(lvl<=5||sel)el.append(h('span',{class:'kl'},o.name));
       el.onclick=e=>{e.stopPropagation();openDetail(o.id)};
       put(el,c.x,c.y,sel?4:3);
@@ -679,9 +689,9 @@ new ResizeObserver(()=>{if(G&&rectSize().w>20){if(!view.ready){view.ready=true;f
 /* ---------- 필터·목록 ---------- */
 function buildFilters(){
   const chips=$('chips');chips.replaceChildren();
-  const allChip=h('button',{class:'chip all','aria-pressed':'true',onclick:()=>{S.f.cats.clear();syncChips();refresh()}},'전체');
+  const allChip=h('button',{class:'chip all','aria-pressed':'true',onclick:()=>{S.f.cats.clear();S.f.prayer=false;S.f.chaplain=false;syncChips();refresh()}},'전체');
   chips.append(allChip);
-  const syncChips=()=>{allChip.setAttribute('aria-pressed',S.f.cats.size?'false':'true');chips.querySelectorAll('.chip[data-k]').forEach(b=>b.setAttribute('aria-pressed',S.f.cats.has(b.dataset.k)?'true':'false'))};
+  const syncChips=()=>{allChip.setAttribute('aria-pressed',(S.f.cats.size||S.f.prayer||S.f.chaplain)?'false':'true');chips.querySelectorAll('.chip[data-k]').forEach(b=>b.setAttribute('aria-pressed',S.f.cats.has(b.dataset.k)?'true':'false'));chips.querySelectorAll('.chip[data-x]').forEach(b=>b.setAttribute('aria-pressed',S.f[b.dataset.x]?'true':'false'))};
   for(const c of CATS){
     const b=h('button',{class:'chip','data-k':c.k,'aria-pressed':'false',onclick:()=>{
       if(S.f.cats.has(c.k))S.f.cats.delete(c.k);else S.f.cats.add(c.k);
@@ -689,6 +699,8 @@ function buildFilters(){
     }},h('i',{style:`background:${c.c}`}),c.k);
     chips.append(b);
   }
+  const xChip=(key,label,color)=>h('button',{class:'chip','data-x':key,'aria-pressed':'false',onclick:()=>{S.f[key]=!S.f[key];syncChips();refresh()}},h('i',{style:`background:${color}`}),label);
+  chips.append(xChip('prayer','기도회·신우회','#DC2626'),xChip('chaplain','사목 있음','#111827'));
   const ss=$('selSido');ss.replaceChildren(h('option',{value:''},'전체 지역'),...SIDO.map(s=>h('option',{value:s},s)),h('option',{value:'해외'},'해외 (지도 보류)'),h('option',{value:'미확인'},'위치 미확인'));
   ss.onchange=()=>{S.f.sido=ss.value;S.f.city='';syncSeg();refresh()};
   $('selCity').onchange=e=>{S.f.city=e.target.value;refresh()};
@@ -718,13 +730,16 @@ function renderStats(){
 }
 function renderList(){
   const all=entries().filter(passes).filter(o=>o.status==null||o.status==='approved'||S.admin||(S.session&&o.owner===S.session.id));
-  $('listHead').textContent=`${all.length}곳`+((S.f.q||S.f.cats.size||S.f.sido||S.f.tag)?' (조건에 맞는 단체)':'');
+  $('listHead').textContent=`${all.length}곳`+((S.f.q||S.f.cats.size||S.f.sido||S.f.tag||S.f.prayer||S.f.chaplain)?' (조건에 맞는 단체)':'');
   const list=$('list');list.replaceChildren();
   if(!all.length){list.append(h('div',{class:'empty'},'조건에 맞는 단체가 없어요. 필터를 줄여 보세요.'));return}
   for(const o of all){
     const card=h('button',{class:'card'+(S.sel===o.id?' sel':''),onclick:()=>openDetail(o.id)},
       h('div',{class:'t'},h('i',{style:`background:${CAT_COLOR[o.cat]||'#6B7280'}`}),o.name,
         o.status==='pending'?h('span',{class:'badge warn'},'승인 대기'):null,
+        o.prayer?h('span',{class:'badge red'},o.pName||'기도회'):null,
+        o.chaplain?h('span',{class:'badge'},'사목'):null,
+        o.kind==='person'?h('span',{class:'badge'},'개인'):null,
         o.zone==='abroad'?h('span',{class:'badge'},'해외'):null,
         o.zone==='unknown'?h('span',{class:'badge'},'위치 미확인'):null),
       h('div',{class:'m'},o.cat+' · '+place(o)),
@@ -747,6 +762,8 @@ function showPopup(node,color){const p=$('popup');p.replaceChildren(node);p.styl
 function closePopup(){const p=$('popup');if(p.hidden)return;p.hidden=true;document.body.classList.remove('pop');S.sel=null;renderList();schedule()}
 function closeBtn(){return h('button',{class:'btn ghost',onclick:closeModal,'aria-label':'닫기'},'닫기')}
 
+function fmtTime(t){const m=/^(\d{2}):(\d{2})$/.exec(t||'');if(!m)return '';let hh=+m[1];const ap=hh<12?'오전':'오후';hh=hh%12||12;return `${ap} ${hh}:${m[2]}`}
+function prayerWhen(o){const b=[];if(o.pFreq)b.push(o.pFreq);if(o.pDay)b.push(o.pDay+'요일');const t=fmtTime(o.pTime);if(t)b.push(t);return b.join(' ')}
 function fmtPhone(v){
   const t=String(v||'').trim();
   if(!/^[\d\s-]+$/.test(t))return null;
@@ -797,12 +814,16 @@ function openDetail(id){
   showPopup(h('div',null,
     h('div',{class:'top'},h('h2',null,o.name),h('button',{class:'btn ghost',onclick:closePopup,'aria-label':'닫기'},'닫기')),
     h('div',{class:'row'},h('span',{class:'chip',style:`cursor:default;min-height:28px;padding:2px 10px;border:1px solid var(--line)`},h('i',{style:`background:${CAT_COLOR[o.cat]||'#6B7280'}`}),o.cat),tags,
+      o.kind==='person'?h('span',{class:'badge'},'개인 등록'):null,
+      o.chaplain?h('span',{class:'badge'},'사목 있음'):null,
+      o.prayer?h('span',{class:'badge red'},o.pName||'기도회'):null,
       o.status==='pending'?h('span',{class:'badge warn'},'승인 대기 중'):null),
     h('div',{class:'sec'},h('h3',null,'위치'),h('div',null,place(o)),
       o.zone==='kr'&&o.lat!=null?h('div',{class:'note'},o.precision==='exact'?'이 단체는 정확한 위치를 공개했어요':'이 단체는 동네 단위로만 표시해요'):null,
       o.zone==='kr'?addrBox:null,
       o.note?h('div',{class:'note'},o.note):null),
-    h('div',{class:'sec'},h('h3',null,'하는 일'),o.role?h('p',null,o.role):h('p',{style:'color:var(--sub)'},'아직 입력되지 않았어요. 단체 담당자께서 직접 입력하실 수 있어요.')),
+    o.prayer?h('div',{class:'sec prbox'},h('h3',null,(o.pName||'기도회')+' 안내'),h('div',null,prayerWhen(o)||'시간은 담당자에게 문의해 주세요'),o.pNote?h('div',{class:'note'},o.pNote):null):null,
+    h('div',{class:'sec'},h('h3',null,o.kind==='person'?'일터와 BAM 동참 내용':'하는 일'),o.role?h('p',null,o.role):h('p',{style:'color:var(--sub)'},'아직 입력되지 않았어요. 단체 담당자께서 직접 입력하실 수 있어요.')),
     o.intro?h('div',{class:'sec'},h('h3',null,'소개'),h('p',null,o.intro)):null,
     h('div',{class:'sec'},h('h3',null,'홈페이지'),webLine),
     h('div',{class:'sec'},h('h3',null,'담당자 · 연락처'),contactBox),
@@ -930,6 +951,14 @@ async function openForm(existing){
   if(existing){try{[c0,a0]=await Promise.all([api.getContact(existing.id),api.getAddress(existing.id)])}catch(e){}}
   c0=c0||{};a0=a0||{};
   const f={
+    kind:h('select',null,h('option',{value:'org'},'단체 · 일터를 대표해서 등록'),h('option',{value:'person'},'개인 · 직원이나 동참자로 등록')),
+    chaplain:h('input',{type:'checkbox',id:'chOn'}),
+    prayer:h('input',{type:'checkbox',id:'prOn'}),
+    pname:h('select',null,h('option',{value:'기도회'},'기도회'),h('option',{value:'신우회'},'신우회'),h('option',{value:'예배'},'예배·모임')),
+    pfreq:h('select',null,h('option',{value:''},'주기 선택'),...['매주','격주','매월 첫째 주','매월 둘째 주','매월 셋째 주','매월 넷째 주','비정기'].map(x=>h('option',{value:x},x))),
+    pday:h('select',null,h('option',{value:''},'요일 선택'),...['월','화','수','목','금','토','일'].map(x=>h('option',{value:x},x+'요일'))),
+    ptime:h('input',{type:'time'}),
+    pnote:h('input',{type:'text',maxlength:'100',placeholder:'예: 본관 3층 회의실, 줌으로도 참여 가능'}),
     name:h('input',{type:'text',value:o.name||'',maxlength:'60'}),
     cat:h('select',null,...CATS.map(c=>h('option',{value:c.k},c.k))),
     addr:h('input',{type:'text',value:a0.road_address||'',placeholder:'주소 검색을 눌러 선택하세요',maxlength:'100',autocomplete:'off'}),
@@ -946,6 +975,18 @@ async function openForm(existing){
     intro:h('textarea',{maxlength:'400',placeholder:'함께하고 싶은 일, 도움이 필요한 부분 등'},o.intro||'')
   };
   f.cat.value=o.cat||'교회';
+  f.kind.value=o.kind||'org';f.chaplain.checked=!!o.chaplain;f.prayer.checked=!!o.prayer;
+  f.pname.value=o.pName||'기도회';f.pfreq.value=o.pFreq||'';f.pday.value=o.pDay||'';f.ptime.value=o.pTime||'';f.pnote.value=o.pNote||'';
+  const nameT=h('span',null),roleT=h('span',null),kindNote=h('div',{class:'note'});
+  const setKind=()=>{const p=f.kind.value==='person';nameT.textContent=p?'표시 이름 ':'단체명 ';roleT.textContent=p?'일터에서 하는 일과 BAM 동참 내용 ':'단체가 하는 일 ';f.name.placeholder=p?'예: 홍길동 · ○○회사':'';kindNote.textContent=p?'회사가 BAM을 함께하고 있지 않아도, 본인이 일터에서 BAM에 동참하고 있다면 개인으로 등록할 수 있어요. 일터 위치는 동네 단위로만 표시하시길 권해요.':''};
+  f.kind.onchange=()=>{setKind();if(f.kind.value==='person'){if(!f.name.value.trim())f.name.value=S.session.name;if(!existing){f.prec.value='area';setPrecNote()}}};
+  setKind();
+  const prFields=h('div',{style:'display:'+(f.prayer.checked?'block':'none')},
+    h('label',{class:'f'},'종류',f.pname),
+    h('div',{class:'two'},h('label',{class:'f'},'주기',f.pfreq),h('label',{class:'f'},'요일',f.pday)),
+    h('label',{class:'f'},'시간',f.ptime),
+    h('label',{class:'f'},'장소·참여 안내 ',h('span',{class:'n'},'(선택)'),f.pnote));
+  f.prayer.onchange=()=>{prFields.style.display=f.prayer.checked?'block':'none'};
   const recog=h('div',{class:'note',style:'min-height:1.3em'});
   let pick=null;
   const pc=h('div',{style:'display:none;height:430px;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:6px 0'});
@@ -994,6 +1035,10 @@ async function openForm(existing){
     if(!name||!role||!person||!contact){err.textContent='단체명, 하는 일, 이름, 연락처를 입력해 주세요.';return}
     if(!f.sido.value||!f.city.value){err.textContent='주소를 입력하거나 시·도와 시·군·구를 골라 주세요.';return}
     if(f.prec.value==='exact'&&!f.addr.value.trim()){err.textContent='정확한 위치로 표시하려면 도로명 주소를 입력해 주세요.';return}
+    if(f.prayer.checked){
+      if(!f.pfreq.value){err.textContent='기도회·신우회의 주기를 골라 주세요.';return}
+      if(f.pfreq.value!=='비정기'&&(!f.pday.value||!f.ptime.value)){err.textContent='기도회·신우회의 요일과 시간을 입력해 주세요.';return}
+    }
     let web=f.web.value.trim();if(web&&!/^https?:\/\//.test(web))web='https://'+web;
     const isNew=!existing;
     const id=existing?existing.id:'u'+(crypto.randomUUID?crypto.randomUUID().slice(0,12):Date.now().toString(36));
@@ -1012,7 +1057,7 @@ async function openForm(existing){
       const base=dp||ex;
       if(base){lat=base.lat+((hh%100)/100-0.5)*0.004;lng=base.lng+(((hh>>7)%100)/100-0.5)*0.004}
     }
-    const org={id,name,cat:f.cat.value,sido:f.sido.value,city:f.city.value,zone:'kr',lat,lng,role,intro:f.intro.value.trim(),tags:[...picks],web,precision:f.prec.value,note:o.note||''};
+    const org={id,name,cat:f.cat.value,sido:f.sido.value,city:f.city.value,zone:'kr',lat,lng,role,intro:f.intro.value.trim(),tags:[...picks],web,precision:f.prec.value,note:o.note||'',kind:f.kind.value,chaplain:f.chaplain.checked,prayer:f.prayer.checked,pName:f.prayer.checked?f.pname.value:'',pFreq:f.prayer.checked?f.pfreq.value:'',pDay:f.prayer.checked&&f.pfreq.value!=='비정기'?f.pday.value:'',pTime:f.prayer.checked&&f.pfreq.value!=='비정기'?f.ptime.value:'',pNote:f.prayer.checked?f.pnote.value.trim():''};
     try{
       await api.saveOrg(org,{person,title:f.title.value.trim(),contact,vis:f.vis.value},{road,detail:f.detail.value.trim(),lat:ex?ex.lat:null,lng:ex?ex.lng:null},isNew,S.session.id);
       closeModal();await loadData();
@@ -1022,8 +1067,11 @@ async function openForm(existing){
   };
   modal(h('div',null,
     h('div',{class:'top'},h('h2',null,existing?'단체 정보 수정':'내 단체 등록'),closeBtn()),
-    h('label',{class:'f'},'단체명 ',h('span',{class:'n'},'(필수)'),f.name),
-    h('label',{class:'f'},'분류',f.cat),
+    h('label',{class:'f'},'등록 유형',f.kind),
+    kindNote,
+    h('label',{class:'f'},nameT,h('span',{class:'n'},'(필수)'),f.name),
+    h('label',{class:'f'},'분류 (일터의 종류)',f.cat),
+    h('div',{class:'sw'},f.chaplain,h('label',{for:'chOn'},'이곳에 사목(채플린)이 있어요')),
     h('label',{class:'f'},'도로명 주소 ',h('span',{class:'n'},'(검색해서 선택하면 위치가 정확히 잡혀요)'),h('div',{class:'addrrow'},f.addr,pcBtn)),
     pc,
     recog,
@@ -1031,8 +1079,9 @@ async function openForm(existing){
     h('div',{class:'two'},h('label',{class:'f'},'시·도',f.sido),h('label',{class:'f'},'시·군·구',f.city)),
     h('label',{class:'f'},'지도 표시 방식',f.prec),
     precNote,
-    h('label',{class:'f'},'단체가 하는 일 ',h('span',{class:'n'},'(필수)'),f.role),
+    h('label',{class:'f'},roleT,h('span',{class:'n'},'(필수)'),f.role),
     h('div',{class:'sec'},h('h3',null,'분야 (여러 개 선택 가능, 필터에 쓰여요)'),h('div',{class:'tagpick'},tagEls)),
+    h('div',{class:'sec prbox'},h('div',{class:'sw'},f.prayer,h('label',{for:'prOn'},'이곳에 일터를 위한 기도회·신우회가 있어요')),prFields),
     h('div',{class:'two'},h('label',{class:'f'},'이름 ',h('span',{class:'n'},'(필수)'),f.person),h('label',{class:'f'},'직함',f.title)),
     h('label',{class:'f'},'연락처 ',h('span',{class:'n'},'(필수)'),f.contact),
     h('label',{class:'f'},'연락처 공개 범위',f.vis),
