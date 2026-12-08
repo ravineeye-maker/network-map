@@ -1053,7 +1053,7 @@ async function openForm(existing){
   const go=h('button',{class:'btn primary'},existing?'저장하기':'등록하기');
   go.onclick=async()=>{
     const name=f.name.value.trim(),role=f.role.value.trim(),person=f.person.value.trim(),contact=f.contact.value.trim();
-    if(!name||!role){err.textContent='이름(단체명)과 하는 일을 입력해 주세요.';return}
+    if(!name){err.textContent='이름(단체명)을 입력해 주세요.';return}
     if(!f.sido.value||!f.city.value){err.textContent='주소를 입력하거나 시·도와 시·군·구를 골라 주세요.';return}
     if(f.prec.value==='exact'&&!f.addr.value.trim()){err.textContent='정확한 위치로 표시하려면 도로명 주소를 입력해 주세요.';return}
     if(f.prayer.checked){
@@ -1102,7 +1102,7 @@ async function openForm(existing){
     h('div',{class:'two'},h('label',{class:'f'},'시·도',f.sido),h('label',{class:'f'},'시·군·구',f.city)),
     h('label',{class:'f'},'지도 표시 방식',f.prec),
     precNote,
-    h('label',{class:'f'},roleT,h('span',{class:'n'},'(필수)'),f.role),
+    h('label',{class:'f'},roleT,h('span',{class:'n'},'(선택)'),f.role),
     h('div',{class:'sec'},h('h3',null,'분야 (여러 개 선택 가능, 필터에 쓰여요)'),h('div',{class:'tagpick'},tagEls)),
     h('div',{class:'sec prbox'},h('div',{class:'sw'},f.prayer,h('label',{for:'prOn'},'이곳에 일터를 위한 기도회·신우회가 있어요')),prFields),
     h('div',{class:'two'},h('label',{class:'f'},'담당자 이름 ',h('span',{class:'n'},'(선택)'),f.person),h('label',{class:'f'},'직함',f.title)),
