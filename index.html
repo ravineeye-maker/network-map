@@ -253,7 +253,18 @@ function makeApi(){
     async addClaim(orgId,msg,u){ck(await sb.from('claims').insert({org_id:orgId,user_id:u.id,user_name:u.name,user_email:u.email,message:msg}))},
     async resolveClaim(c,ok){if(ok)ck(await sb.from('orgs').update({owner:c.user_id}).eq('id',c.org_id));ck(await sb.from('claims').delete().eq('id',c.id))},
     async getSub(uid){const d=ck(await sb.from('subscriptions').select('*').eq('user_id',uid).maybeSingle());return d?{news:d.news,regions:d.regions||[]}:{news:false,regions:[]}},
-    async saveSub(uid,v){ck(await sb.from('subscriptions').upsert({user_id:uid,news:v.news,regions:v.regions}))}
+    async saveSub(uid,v){ck(await sb.from('subscriptions').upsert({user_id:uid,news:v.news,regions:v.regions}))},
+    async listFavs(uid){return ck(await sb.from('favorites').select('org_id').eq('user_id',uid)).map(r=>r.org_id)},
+    async addFav(uid,id){ck(await sb.from('favorites').upsert({user_id:uid,org_id:id}))},
+    async removeFav(uid,id){ck(await sb.from('favorites').delete().eq('user_id',uid).eq('org_id',id))},
+    async savePush(sub){ck(await sb.rpc('save_push',{p_endpoint:sub.endpoint,p_p256dh:sub.keys.p256dh,p_auth:sub.keys.auth}))},
+    async removePush(endpoint){ck(await sb.from('push_subs').delete().eq('endpoint',endpoint))},
+    async testPush(){
+      const {data}=await sb.auth.getSession();const tok=data&&data.session&&data.session.access_token;
+      const r=await fetch(SB_URL+'/functions/v1/prayer-push',{method:'POST',headers:{'Content-Type':'application/json',apikey:SB_KEY,Authorization:'Bearer '+tok},body:JSON.stringify({test:true})});
+      if(!r.ok)throw new Error('push '+r.status);return r.json();
+    },
+    async deleteAccount(delOrgs){ck(await sb.rpc('delete_my_account',{p_delete_orgs:!!delOrgs}));try{await sb.auth.signOut()}catch(e){}}
   };
 }
 let api=null;try{api=window.__API||makeApi()}catch(e){api=null}
@@ -268,7 +279,7 @@ function errMsg(e){
 }
 
 /* ---------- 상태 ---------- */
-const S={
+const S={favs:new Set(),
   orgs:[],geo:null,settings:{approval:false},session:null,myClaims:new Set(),
   admin:false,sel:null,
   f:{q:'',cats:new Set(),sido:'',city:'',tag:'',prayer:false,chaplain:false},munis:[]
@@ -828,6 +839,13 @@ function openDetail(id){
   let actionBtn=null;
   if(mine||S.admin)actionBtn=h('button',{class:'btn',onclick:()=>openForm(o)},'수정하기');
   else if(!o.owner&&o.status==='approved')actionBtn=S.myClaims.has(o.id)?h('span',{class:'badge warn'},'담당자 신청 확인 중'):h('button',{class:'btn',onclick:()=>requireLogin(()=>openClaim(o))},'이 단체 담당자예요');
+  let favBtn=null;
+  if(o.prayer){
+    const on=S.favs.has(o.id);
+    favBtn=h('button',{class:'btn'+(on?'':' primary'),onclick:()=>requireLogin(async()=>{
+      try{if(S.favs.has(o.id)){await api.removeFav(S.session.id,o.id);S.favs.delete(o.id);toast('관심 단체에서 뺐어요')}else{await api.addFav(S.session.id,o.id);S.favs.add(o.id);toast('관심 단체로 담았어요. 모임 1시간 전과 시작 때 알려드려요');if(!(await pushState()).on)setTimeout(openNotify,600)}openDetail(o.id)}catch(e){toast('저장하지 못했어요')}
+    })},on?'★ 관심 단체 해제':'☆ 관심 단체로 담기');
+  }
   showPopup(h('div',null,
     h('div',{class:'top'},h('h2',null,o.name),h('button',{class:'btn ghost',onclick:closePopup,'aria-label':'닫기'},'닫기')),
     h('div',{class:'row'},h('span',{class:'chip',style:`cursor:default;min-height:28px;padding:2px 10px;border:1px solid var(--line)`},h('i',{style:`background:${CAT_COLOR[o.cat]||'#6B7280'}`}),o.cat),tags,
@@ -846,7 +864,7 @@ function openDetail(id){
     h('div',{class:'sec'},h('h3',null,'담당자 · 연락처'),contactBox),
     h('div',{class:'actions'},
       mine||S.admin?h('button',{class:'btn danger',onclick:()=>removeRec(o.id)},mine?'내 등록 삭제':'삭제(관리자)'):null,
-      actionBtn)
+      favBtn,actionBtn)
   ),CAT_COLOR[o.cat]||'#6B7280');
 }
 mapEl.addEventListener('click',e=>{if(moved){moved=false;return}if(!e.target.closest('.mk'))closePopup()});
@@ -862,6 +880,7 @@ async function loadData(){
     const [orgs,set]=await Promise.all([api.loadOrgs(),api.loadSettings()]);
     S.settings=set;S.orgs=orgs.map(fixPos);
     S.myClaims=new Set(S.session?await api.myClaims(S.session.id).catch(()=>[]):[]);
+    S.favs=new Set(S.session&&api.listFavs?await api.listFavs(S.session.id).catch(()=>[]):[]);
     refresh();
   }catch(e){$('list').replaceChildren(h('div',{class:'empty'},'데이터를 불러오지 못했어요. 새로고침해 주세요.'))}
 }
@@ -902,6 +921,7 @@ function openAuth(after,mode){
   };
   modal(h('div',null,
     h('div',{class:'top'},h('h2',null,up?'가입':'로그인'),closeBtn()),
+    h('p',{class:'note'},'가입하면 ',h('a',{href:'privacy.html',target:'_blank',rel:'noopener'},'개인정보처리방침'),'에 동의한 것으로 봐요.'),
     h('p',{class:'note'},'지도와 목록은 가입 없이 볼 수 있어요. 가입하시면 담당자 연락처와 상세 주소를 보고, 우리 단체를 등록하고, 새 소식을 받을 수 있어요.'),
     h('label',{class:'f'},'이메일',email),
     up?h('label',{class:'f'},'이름',name):null,
@@ -922,9 +942,13 @@ function openMenu(){
     h('div',{class:'sec'},
       h('div',{class:'row'},
         h('button',{class:'btn',onclick:()=>openForm(null)},'내 단체 등록'),
+        h('button',{class:'btn',onclick:openNotify},'알림 · 관심 단체'),
         h('button',{class:'btn',onclick:openSub},'소식 받기 설정'),
         S.admin?h('button',{class:'btn',onclick:openAdmin},'관리 화면'):null)),
-    h('div',{class:'actions'},h('button',{class:'btn',onclick:async()=>{try{await api.signOut()}catch(e){}await setUser(null);closeModal();toast('로그아웃했어요')}},'로그아웃'))
+    h('p',{class:'note'},h('a',{href:'privacy.html',target:'_blank',rel:'noopener'},'개인정보처리방침')),
+    h('div',{class:'actions'},
+      h('button',{class:'btn danger',onclick:openDelete},'계정 삭제'),
+      h('button',{class:'btn',onclick:async()=>{try{const sub=await pushSub();if(sub&&api.removePush)await api.removePush(sub.endpoint)}catch(e){}try{await api.signOut()}catch(e){}await setUser(null);closeModal();toast('로그아웃했어요')}},'로그아웃'))
   ),{nofocus:true});
 }
 async function openSub(){
@@ -1161,6 +1185,91 @@ async function openAdmin(){
   ),{nofocus:true});
 }
 
+
+/* ---------- 알림 · 관심 단체 · 계정 삭제 ---------- */
+const VAPID_PUB='BBW5v-QDOEvUHt__ZhvtSauusjMAs5ANUbuUNPNLqVHdLzuCXTXk4uor2yhWY5uPs8IsSRRhXxCkpSfXVhR50JQ';
+function b64u(b){const p='='.repeat((4-b.length%4)%4);const r=atob((b+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(r,c=>c.charCodeAt(0))}
+function pushOK(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window}
+async function pushSub(){if(!pushOK())return null;try{const reg=await navigator.serviceWorker.getRegistration();return reg?await reg.pushManager.getSubscription():null}catch(e){return null}}
+async function pushState(){
+  if(!pushOK())return {ok:false,on:false};
+  const sub=await pushSub();
+  return {ok:true,on:!!sub&&Notification.permission==='granted',denied:Notification.permission==='denied'};
+}
+async function enablePush(){
+  const perm=await Notification.requestPermission();
+  if(perm!=='granted')throw new Error('denied');
+  const reg=await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(VAPID_PUB)});
+  await api.savePush(sub.toJSON());
+}
+async function disablePush(){
+  const sub=await pushSub();
+  if(sub){try{await api.removePush(sub.endpoint)}catch(e){}try{await sub.unsubscribe()}catch(e){}}
+}
+const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent);
+const isStandalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+async function openNotify(){
+  const st=await pushState();
+  const box=h('div',null);
+  const draw=async()=>{
+    const st=await pushState();
+    const favOrgs=S.orgs.filter(o=>S.favs.has(o.id));
+    const status=h('div',{class:'note'});
+    const rows=[];
+    if(!st.ok){
+      status.textContent=isIOS&&!isStandalone?'아이폰은 사파리에서 공유 버튼 → "홈 화면에 추가"로 설치한 뒤, 설치된 앱에서 켤 수 있어요. (iOS 16.4 이상)':'이 브라우저는 푸시 알림을 지원하지 않아요. 크롬이나 사파리 설치 앱에서 열어 주세요.';
+    }else if(st.denied){
+      status.textContent='알림이 차단되어 있어요. 브라우저(또는 기기) 설정에서 이 사이트의 알림을 허용해 주세요.';
+    }else if(st.on){
+      status.textContent='이 기기에서 알림을 받고 있어요.';
+      rows.push(h('button',{class:'btn',onclick:async()=>{try{const r=await api.testPush();toast(r&&r.sent?'테스트 알림을 보냈어요':'보낼 기기가 없어요')}catch(e){toast('보내지 못했어요')}}},'테스트 알림 보내기'));
+      rows.push(h('button',{class:'btn',onclick:async()=>{await disablePush();toast('이 기기 알림을 껐어요');draw()}},'이 기기 알림 끄기'));
+    }else{
+      status.textContent='관심 단체의 기도회·신우회 시작 1시간 전과 시작 시각에 알려드려요.';
+      rows.push(h('button',{class:'btn primary',onclick:async()=>{try{await enablePush();toast('알림을 켰어요');draw()}catch(e){toast(e&&e.message==='denied'?'알림이 허용되지 않았어요':'켜지 못했어요');draw()}}},'이 기기 알림 켜기'));
+    }
+    const list=favOrgs.length?favOrgs.map(o=>h('div',{class:'row',style:'justify-content:space-between;align-items:center;margin:6px 0'},
+      h('button',{class:'btn ghost',style:'text-align:left;flex:1',onclick:()=>{closeModal();openDetail(o.id)}},o.name+' · '+(o.pName||'기도회')),
+      h('button',{class:'btn',onclick:async()=>{try{await api.removeFav(S.session.id,o.id);S.favs.delete(o.id);draw()}catch(e){toast('저장하지 못했어요')}}},'해제'))):[h('p',{class:'note'},'아직 관심 단체가 없어요. 기도회·신우회가 있는 단체의 상세 화면에서 담을 수 있어요.')];
+    box.replaceChildren(status,h('div',{class:'row'},rows),h('h3',null,'관심 단체'),...list);
+  };
+  modal(h('div',null,h('div',{class:'top'},h('h2',null,'알림 · 관심 단체'),closeBtn()),box),{nofocus:true});
+  draw();
+}
+function openDelete(){
+  const delOrgs=h('input',{type:'checkbox',id:'delOrgs'});
+  const err=h('div',{class:'note',style:'color:#B42318;min-height:1.2em'});
+  const mineN=S.orgs.filter(o=>o.owner===S.session.id).length;
+  const go=h('button',{class:'btn danger'},'계정 삭제');
+  go.onclick=async()=>{
+    if(!confirm('정말 삭제할까요? 되돌릴 수 없어요.'))return;
+    go.disabled=true;
+    try{
+      try{await disablePush()}catch(e){}
+      await api.deleteAccount(delOrgs.checked);
+      await setUser(null);closeModal();toast('계정을 삭제했어요');
+    }catch(e){
+      go.disabled=false;
+      err.textContent=((e&&e.message)||'').includes('last admin')?'마지막 관리자 계정은 삭제할 수 없어요. 다른 관리자를 먼저 지정해 주세요.':'삭제하지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+    }
+  };
+  modal(h('div',null,
+    h('div',{class:'top'},h('h2',null,'계정 삭제'),closeBtn()),
+    h('p',null,'가입 정보, 관심 단체, 알림 설정이 모두 지워져요. 되돌릴 수 없어요.'),
+    mineN?h('label',{class:'f',style:'flex-direction:row;gap:8px;align-items:center'},delOrgs,`내가 등록한 단체 ${mineN}곳도 함께 삭제`):null,
+    mineN?h('p',{class:'note'},'체크하지 않으면 단체 정보는 남고 담당자 연결만 해제돼요.'):null,
+    err,
+    h('div',{class:'actions'},go,closeBtn())
+  ),{nofocus:true});
+}
+function deepLink(){
+  const id=new URLSearchParams(location.search).get('org');
+  if(id&&S.orgs.some(o=>o.id===id)){history.replaceState(null,'',location.pathname);openDetail(id)}
+}
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+
 /* ---------- 시작 ---------- */
 $('btnReg').onclick=()=>requireLogin(()=>openForm(null));
 function setTab(t){
@@ -1176,6 +1285,7 @@ Promise.all([fetch('geo.json').then(r=>r.json()),fetch('munis.json').then(r=>r.j
   if(rectSize().w>20){view.ready=true;fit()}
   await loadData();
   initKMap();
+  deepLink();
   if(api)api.onAuth(u=>{if(u)setUser(u)});
 }).catch(()=>{$('list').replaceChildren(h('div',{class:'empty'},'데이터를 불러오지 못했어요. 새로고침해 주세요.'))});
 </script>
